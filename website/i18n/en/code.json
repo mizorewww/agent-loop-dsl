@@ -1,135 +1,47 @@
 {
-  "homepage.closing.title": {
-    "message": "Start reading"
-  },
-  "homepage.copy": {
-    "message": "Copy command"
-  },
   "homepage.cta.start": {
     "message": "Get started"
   },
-  "homepage.feature.bounded.body": {
-    "message": "Violations become events; bounded() falls back past a limit."
-  },
-  "homepage.feature.bounded.title": {
-    "message": "Contracts and bounded()"
-  },
-  "homepage.feature.codemode.body": {
-    "message": "The model writes a script; only its output enters context."
-  },
-  "homepage.feature.codemode.title": {
-    "message": "Code mode"
-  },
-  "homepage.feature.io.body": {
-    "message": "Every call is recorded and can be replayed."
-  },
-  "homepage.feature.io.title": {
-    "message": "Side effects through io"
-  },
-  "homepage.feature.more": {
-    "message": "Docs"
-  },
-  "homepage.feature.rewrite.body": {
-    "message": "The same Rewrite fits in view or remember."
-  },
-  "homepage.feature.rewrite.title": {
-    "message": "One Rewrite type"
-  },
-  "homepage.features.title": {
-    "message": "Built around compaction"
-  },
-  "homepage.hero.eyebrow": {
-    "message": "TypeScript DSL on pi-sdk"
-  },
   "homepage.hero.lede": {
-    "message": "Compaction is a loop step. Most styles are one line."
+    "message": "A TypeScript DSL on pi-sdk. Compaction is a loop step."
   },
   "homepage.hero.title": {
-    "message": "Write the agent loop as a program"
+    "message": "Write the agent loop{br}as a program"
   },
-  "homepage.loop.act": {
-    "message": "Run the tool calls"
+  "homepage.link.compaction.body": {
+    "message": "One Rewrite function, in view or remember."
   },
-  "homepage.loop.body": {
-    "message": "The whole loop is about 30 lines."
+  "homepage.link.compaction.title": {
+    "message": "Write a compaction"
   },
-  "homepage.loop.file": {
-    "message": "src/loop.ts (simplified)"
+  "homepage.link.loop.body": {
+    "message": "From one parameter to a whole program."
   },
-  "homepage.loop.remember": {
-    "message": "Rewrite the saved history"
+  "homepage.link.loop.title": {
+    "message": "Change the loop"
   },
-  "homepage.loop.stop": {
-    "message": "Default: no tool calls left"
+  "homepage.link.quickstart.body": {
+    "message": "Run a built-in style on a task."
   },
-  "homepage.loop.think": {
-    "message": "Call the model"
-  },
-  "homepage.loop.title": {
-    "message": "One turn, five roles"
-  },
-  "homepage.loop.view": {
-    "message": "What the model sees this turn"
+  "homepage.link.quickstart.title": {
+    "message": "Quickstart"
   },
   "homepage.meta.description": {
-    "message": "A TypeScript DSL on pi-sdk: the agent loop is a composable program, and context compaction is one of its steps."
+    "message": "A TypeScript DSL on pi-sdk. Compaction is a loop step."
   },
   "homepage.meta.title": {
     "message": "Write the agent loop as a program"
   },
-  "homepage.research.body": {
-    "message": "Controlled comparisons on FrontierHarness Eval."
-  },
-  "homepage.research.fixed": {
-    "message": "Fixed"
-  },
-  "homepage.research.fixed.model": {
-    "message": "Model"
-  },
-  "homepage.research.fixed.tools": {
-    "message": "Tools"
-  },
-  "homepage.research.status": {
-    "message": "Experiment running; no results yet."
-  },
-  "homepage.research.title": {
-    "message": "Change only the loop"
-  },
-  "homepage.research.varied": {
-    "message": "Varied"
-  },
-  "homepage.role.both": {
-    "message": "view + remember"
-  },
-  "homepage.role.remember": {
-    "message": "remember: rewrites history"
-  },
-  "homepage.role.view": {
-    "message": "view: this turn only"
-  },
-  "homepage.style.claudeCode": {
-    "message": "A 9-section summary plus up to 5 recent files."
-  },
   "homepage.style.codex": {
-    "message": "At 90%: keep user messages, add a handoff summary."
-  },
-  "homepage.style.geminiCli": {
-    "message": "At 50%: fold the oldest 70% into a snapshot."
-  },
-  "homepage.style.pi": {
-    "message": "Near the limit: summarize all but the newest ~20k tokens."
+    "message": "Summarize history at 90% of the window."
   },
   "homepage.style.planExecute": {
-    "message": "Plan first, keep the plan visible, mask old outputs."
+    "message": "Keep the plan in view; mask old outputs."
   },
   "homepage.style.sweAgent": {
-    "message": "Keeps all history; shows only the last 5 outputs."
+    "message": "Show only the last 5 tool outputs."
   },
   "homepage.tabs.label": {
     "message": "Built-in styles"
-  },
-  "homepage.research.varied.trigger": {
-    "message": "compaction trigger",
-    "description": "Varied item: when compaction fires"
   }
 }

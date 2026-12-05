@@ -1,11 +1,28 @@
-import { id, loop, pipe } from "./core";
-import type { Roles, Step } from "./core";
+import { isContextOverflow } from "@earendil-works/pi-ai";
+import type { Act, Ctx, Messages, Result, Rewrite, Stop, Think } from "./core/types";
 
-/** One turn = view → think → act → remember → next. */
-export const turn = (r: Roles): Step => async (s, io) => {
-  const t = await pipe(r.view, r.think, r.act, r.remember, r.next)({ ...s, context: s.messages, fresh: [] }, io);
-  return { ...t, turn: t.turn + 1 };
-};
+export interface Roles { view: Rewrite; think: Think; act: Act; stop: Stop; remember: Rewrite }
 
-/** An agent = init, then turns until `done`. */
-export const agent = (r: Roles): Step => pipe(r.init ?? id, loop(turn(r)));
+/** The agent loop. Fuel (in the IO) bounds it; there is no other exit besides `stop`. */
+export async function loop(r: Roles, messages: Messages, ctx: Ctx): Promise<Result> {
+  for (let turn = 1; ; turn++) {
+    ctx.turn = turn;
+    const context = await r.view(messages, ctx);
+    const reply = await r.think(context, ctx);
+
+    if (isContextOverflow(reply, ctx.io.model.contextWindow)) {
+      // Too big for the real model: compact instead of retrying, and give up if nothing shrinks.
+      const compacted = await r.remember(messages, { ...ctx, overflow: true });
+      if (compacted === messages) return { messages, turns: turn, reason: "context_overflow" };
+      messages = compacted;
+      continue;
+    }
+
+    const results = await r.act(reply, { ...ctx, context });
+    messages = [...messages, reply, ...results];
+    ctx.io.emit({ type: "turn", turn, reply, results });
+
+    if (r.stop({ reply, results, messages, turn })) return { messages, turns: turn, reason: "completed" };
+    messages = await r.remember(messages, ctx);
+  }
+}

@@ -1,25 +1,28 @@
-/** Tiny helpers over pi's AgentMessage. */
-import type { AgentMessage, AssistantMessage, ToolCall } from "../core";
+/** Small helpers over pi's AgentMessage. */
+import { contentText } from "@earendil-works/pi-ai";
+import type { AgentMessage, AssistantMessage, Messages, ToolCall } from "../core/types";
 
-export const user = (text: string): AgentMessage => ({ role: "user", content: text, timestamp: Date.now() });
+/**
+ * Timestamp for a message the program inserts after `msgs`. Deterministic (not Date.now()), so pi's
+ * usage-anchored token estimate, and therefore every compaction trigger, is the same in a replay.
+ */
+export const stampAfter = (msgs: Messages) => msgs.reduce((t, m) => Math.max(t, m.timestamp), 0) + 1;
 
+export const user = (text: string, after: Messages = []): AgentMessage =>
+  ({ role: "user", content: text, timestamp: stampAfter(after) });
+
+/** A message the program writes into the transcript (summary, re-read file, nudge). pi renders it as a user message. */
+export const handoffMessage = (kind: string, text: string, after: Messages): AgentMessage =>
+  ({ role: "custom", customType: kind, content: text, display: true, timestamp: stampAfter(after) });
+
+/** Visible text of a message (tool calls and thinking are not text). */
 export function textOf(m: AgentMessage): string {
-  if (m.role === "compactionSummary") return m.summary;
-  if (!("content" in m)) return "";
-  const c = m.content;
-  if (typeof c === "string") return c;
-  return c.map((b) => (b.type === "text" ? b.text : b.type === "toolCall" ? `${b.name}(${JSON.stringify(b.arguments)})` : "")).join("");
+  if (m.role === "compactionSummary" || m.role === "branchSummary") return m.summary;
+  if (m.role === "bashExecution") return m.output;
+  return contentText(m.content);
 }
 
 export const isAssistant = (m?: AgentMessage): m is AssistantMessage => m?.role === "assistant";
 
-export const lastAssistant = (ms: AgentMessage[]): AssistantMessage | undefined => ms.findLast(isAssistant);
-
 export const toolCalls = (m?: AgentMessage): ToolCall[] =>
   isAssistant(m) ? m.content.filter((c): c is ToolCall => c.type === "toolCall") : [];
-
-/** Move a cut index back so it never separates a tool result from the call that produced it. */
-export function safeCut(ms: AgentMessage[], i: number): number {
-  while (i > 0 && i < ms.length && ms[i]!.role === "toolResult") i--;
-  return i;
-}

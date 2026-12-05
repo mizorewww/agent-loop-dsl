@@ -9,7 +9,7 @@
 #
 # Env knobs (defaults in brackets):
 #   MODEL [glm-5.3-flash]  STYLE [$DSLH_STYLE or first of STYLES]
-#   STYLES [all 6: pi codex claude-code swe-agent gemini-cli plan-execute]  WINDOWS ["131072 65536 1048576"]  WINDOW [131072]
+#   STYLES [all 6: pi codex claude-code swe-agent gemini-cli plan-execute; also swe-agent-bounded, *-codemode]  WINDOWS ["131072 65536 1048576"]  WINDOW [131072]
 #   ATTEMPTS [1]  CONCURRENCY [2]  N_TASKS []  TASKS [] (space-separated globs, e.g. "*/regex-log *fix-git")
 #   FUEL []  TOOLS [] (direct|codemode-on|codemode-only; default: the style's)  BOUNDED [] (--bounded limit)  JOBS_DIR [<repo>/jobs]  DSLH_BINARY [] (override binary for all arches)
 #   EXTRA [] extra harbor flags, e.g. EXTRA="--allow-agent-host ollama.com"

@@ -96,7 +96,7 @@ export async function summarize(msgs: Messages, instructions: string, ctx: Ctx):
 /** The request `askInContext` sends: the conversation plus the prompt, tools declared (the history has tool calls
  *  and the prompt cache should hit) but switched off. */
 export const inContextRequest = (msgs: Messages, prompt: string, ctx: Ctx, system = ctx.system) =>
-  ({ system, messages: [...msgs, user(prompt, msgs)], tools: true, options: { toolChoice: "none" as const } });
+  ({ system, messages: [...msgs, user(prompt, msgs)], tools: ctx.tools.declare(ctx.io.tools), options: { toolChoice: "none" as const } });
 
 /**
  * In context: the prompt is appended to the conversation itself (see `inContextRequest`). Falls back to the out-of-band

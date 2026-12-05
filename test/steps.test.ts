@@ -15,11 +15,12 @@ import { codexCompact } from "../src/steps/compaction/codex";
 import { claudeCodeCompact } from "../src/steps/compaction/claude-code";
 import { geminiCompact } from "../src/steps/compaction/gemini";
 import { openhandsCompact } from "../src/steps/compaction/openhands";
-import { assistant, call, fakeIO, history, isSummaryRequest, result, type FakeOptions } from "./fake";
+import { direct } from "../src/steps/tools/direct";
+import { assistant, call, fakeIO, history, isSummaryRequest, result, tool, type FakeOptions } from "./fake";
 
 function setup(window = 100_000, o: FakeOptions = {}) {
   const f = fakeIO(o);
-  const ctx: Ctx = { io: f.io, system: "sys", window, turn: 1, phase: "remember" };
+  const ctx: Ctx = { io: f.io, system: "sys", tools: direct, window, turn: 1, phase: "remember" };
   return { ...f, ctx };
 }
 
@@ -60,8 +61,8 @@ describe("init / view / think / act / stop", () => {
       expect((await runTools()(reply, ctx)).map((r) => r.toolCallId)).toEqual(["a", "b"]);
       return performance.now() - t;
     };
-    expect(await time([{ name: "bash" }])).toBeLessThan(75);
-    expect(await time([{ name: "bash", executionMode: "sequential" }])).toBeGreaterThanOrEqual(75);
+    expect(await time([tool("bash")])).toBeLessThan(75);
+    expect(await time([tool("bash", { executionMode: "sequential" })])).toBeGreaterThanOrEqual(75);
   });
 });
 

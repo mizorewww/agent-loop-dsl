@@ -1,10 +1,11 @@
 /** `agent(spec)`: a coding agent with defaults for every role; a style states only what differs. */
-import type { Act, Ctx, Messages, Phase, Program, Rewrite, Stop, Think } from "./core/types";
+import type { Act, Ctx, Messages, Phase, Program, Rewrite, Stop, Think, Toolset } from "./core/types";
 import { loop } from "./loop";
 import { user } from "./lib/msg";
 import { llm } from "./steps/think/llm";
 import { runTools } from "./steps/act/run-tools";
 import { noToolCalls } from "./steps/stop/no-tool-calls";
+import { direct } from "./steps/tools/direct";
 
 export const CODING_AGENT = `You are an autonomous coding agent working in a terminal. Use the tools (bash, read, edit, write) to inspect the repository, make changes, and verify them by running code or tests. Work until the task is fully done, then reply with a short summary and no tool calls. Never ask the user questions.`;
 
@@ -13,6 +14,7 @@ type OneOrMany<T> = T | T[];
 export interface AgentSpec {
   system?: string;   // default: CODING_AGENT
   window?: number;   // context window for compaction triggers; --window overrides; default: the model's
+  tools?: Toolset;   // tool exposure: direct (default) or codemode({ mode }); --tools overrides
   init?: OneOrMany<Rewrite>;     // before the first turn
   view?: OneOrMany<Rewrite>;     // projection: what the model sees this turn (default: everything)
   think?: Think;                 // default: llm (with tools)
@@ -31,8 +33,10 @@ const chain = (rs: OneOrMany<Rewrite> | undefined, phase: Phase): Rewrite => asy
 export function agent(spec: AgentSpec | (() => AgentSpec)): Program {
   return async (task, run) => {
     const s = typeof spec === "function" ? spec() : spec;
+    const tools = run.tools ?? s.tools ?? direct;
     const ctx: Ctx = {
-      io: run.io, system: s.system ?? CODING_AGENT, window: run.window ?? s.window ?? run.io.model.contextWindow,
+      io: run.io, tools, system: [s.system ?? CODING_AGENT, tools.guidelines].filter(Boolean).join("\n\n"),
+      window: run.window ?? s.window ?? run.io.model.contextWindow,
       turn: 0, signal: run.signal,
     };
     const messages: Messages = await chain(s.init, "init")([user(task)], ctx);

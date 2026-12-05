@@ -61,7 +61,7 @@ describe("piWorld thinking", () => {
 
   test("applies to agent turns and to summary calls, overriding the request", async () => {
     const { world, seen } = capture("max");
-    await world.llm({ system: "s", messages: [user("turn")], tools: true });
+    await world.llm({ system: "s", messages: [user("turn")], tools: [...world.tools] });
     await world.llm({ messages: [user("summarize")], options: { cacheRetention: "none" } });
     await world.llm({ messages: [user("pi compact")], options: { reasoning: "low" } });
     expect(seen.map((o) => o.reasoning)).toEqual(["max", "max", "max"]);

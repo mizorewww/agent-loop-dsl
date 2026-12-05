@@ -1,6 +1,6 @@
 import type { Messages } from "../../core/types";
 import { askInContext, defineCompaction, extractXmlTag, tokens } from "../../lib/compaction";
-import { handoffMessage, toolCalls } from "../../lib/msg";
+import { fileOps, handoffMessage, toolCalls } from "../../lib/msg";
 
 // Condensed from Claude Code's public /compact prompt.
 const PROMPT = `Your task is to create a detailed summary of the conversation so far, paying close attention to the user's explicit requests and your previous actions. Capture technical details, code patterns and decisions needed to continue the work without losing context. Do not call tools.
@@ -16,12 +16,9 @@ First wrap your analysis in <analysis> tags. Then write the summary in <summary>
 8. Current Work
 9. Optional Next Step`;
 const CONTINUE = "This session is being continued from a previous conversation that ran out of context. The conversation is summarized below:";
-const FILE_TOOLS = new Set(["read", "edit", "write"]);
-
-/** Paths passed to file tools, most recent first. */
-const recentFiles = (msgs: Messages) => [...new Set(msgs.flatMap((m) => toolCalls(m))
-  .filter((c) => FILE_TOOLS.has(c.name)).map((c) => c.arguments.path)
-  .filter((p): p is string => typeof p === "string").reverse())];
+/** Paths passed to file tools (directly or as literals in codemode scripts), most recent first. */
+const recentFiles = (msgs: Messages) =>
+  [...new Set(msgs.flatMap((m) => toolCalls(m)).flatMap(fileOps).map((f) => f.path).reverse())];
 
 /** Claude Code: at window − min(33k, 25%), summarize in context with the 9-section prompt, then attach the current
  *  contents of up to `maxFiles` recently touched files (through io.readFile, an explicit capability). */

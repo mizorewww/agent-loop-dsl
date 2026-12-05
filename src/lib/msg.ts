@@ -27,3 +27,15 @@ export const isAssistant = (m?: AgentMessage): m is AssistantMessage => m?.role 
 
 export const toolCalls = (m?: AgentMessage): ToolCall[] =>
   isAssistant(m) ? m.content.filter((c): c is ToolCall => c.type === "toolCall") : [];
+
+const FILE_TOOLS = new Set(["read", "edit", "write"]);
+const SCRIPT_PATHS = /tools\.(read|edit|write)\(\s*\{[^}]*?["']?\bpath["']?\s*:\s*(["'`])([^"'`$]+)\2/g;
+
+/** Files a tool call names, in order: the `path` of read/edit/write calls, and of the same calls written with a literal
+ *  path inside a codemode script (`tools.read({ path: "a.py" })`); computed paths in scripts are not seen. */
+export function fileOps(c: ToolCall): { tool: string; path: string }[] {
+  if (FILE_TOOLS.has(c.name) && typeof c.arguments.path === "string") return [{ tool: c.name, path: c.arguments.path }];
+  if (c.name === "codemode" && typeof c.arguments.code === "string")
+    return [...c.arguments.code.matchAll(SCRIPT_PATHS)].map((m) => ({ tool: m[1]!, path: m[3]! }));
+  return [];
+}

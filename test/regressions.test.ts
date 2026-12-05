@@ -2,7 +2,8 @@
 import { describe, expect, test } from "bun:test";
 import { agent } from "../src/agent";
 import { OutOfFuel } from "../src/core/run";
-import type { Ctx, Messages } from "../src/core/types";
+import type { Ctx, LLMRequest, Messages } from "../src/core/types";
+import { direct } from "../src/steps/tools/direct";
 import { askInContext, defineCompaction, estimate, keepLastTokens, tokens } from "../src/lib/compaction";
 import { textOf } from "../src/lib/msg";
 import { runTools } from "../src/steps/act/run-tools";
@@ -12,8 +13,8 @@ import { assistant, call, fakeIO, history, isSummaryRequest, run } from "./fake"
 
 const OVERFLOW = () => assistant([], { stopReason: "error", errorMessage: "prompt is too long: 300000 tokens > 200000 maximum" });
 const ctxOf = (f: ReturnType<typeof fakeIO>, extra: Partial<Ctx> = {}): Ctx =>
-  ({ io: f.io, system: "sys", window: 16_000, turn: 1, phase: "remember", ...extra });
-const outOfBand = (r: { tools?: boolean; system?: string }) => !r.tools && /summarization assistant/.test(r.system ?? "");
+  ({ io: f.io, system: "sys", tools: direct, window: 16_000, turn: 1, phase: "remember", ...extra });
+const outOfBand = (r: LLMRequest) => !r.tools?.length && /summarization assistant/.test(r.system ?? "");
 
 describe("overflow recovery", () => {
   test("askInContext goes out of band when the context has overflowed", async () => {
@@ -24,14 +25,14 @@ describe("overflow recovery", () => {
   });
 
   test("askInContext falls back to summarize when its own request overflows", async () => {
-    const f = fakeIO({ respond: (r) => (r.tools ? OVERFLOW() : undefined) });
+    const f = fakeIO({ respond: (r) => (r.tools?.length ? OVERFLOW() : undefined) });
     expect(await askInContext(await history(3), "summarize", ctxOf(f))).toContain("SUMMARY");
     expect(f.world.requests.map((r) => outOfBand(r))).toEqual([false, true]);
   });
 
   test("codex recovers from an overflow with an out-of-band summary, then stops when that does not help", async () => {
     // Every agent request overflows; summaries work.
-    const f = fakeIO({ respond: (r) => (r.tools && !r.options?.toolChoice ? OVERFLOW() : undefined) });
+    const f = fakeIO({ respond: (r) => (r.tools?.length && !r.options?.toolChoice ? OVERFLOW() : undefined) });
     const r = await run(styles.codex!, "t", f.io, 100_000);
     expect(r.reason).toBe("context_overflow");
     const c = f.compactions();

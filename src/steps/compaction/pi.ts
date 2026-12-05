@@ -3,7 +3,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Messages } from "../../core/types";
 import { cutPoint, defineCompaction, extractXmlTag, summarizerStream, tokens } from "../../lib/compaction";
-import { stampAfter, toolCalls } from "../../lib/msg";
+import { fileOps as namedFiles, stampAfter, toolCalls } from "../../lib/msg";
 
 type CompactionSettings = Parameters<typeof shouldCompact>[2];
 
@@ -18,12 +18,10 @@ function settings(window: number, o: { reserve?: number; keepRecent?: number }):
 function fileOps(msgs: Messages, previousSummary = ""): FileOperations {
   const lines = (tag: string) => (extractXmlTag(previousSummary, tag) ?? "").split("\n").filter(Boolean);
   const ops: FileOperations = { read: new Set(lines("read-files")), written: new Set(), edited: new Set(lines("modified-files")) };
-  for (const c of msgs.flatMap((m) => toolCalls(m))) {
-    const path = c.arguments.path;
-    if (typeof path !== "string") continue;
-    if (c.name === "read") ops.read.add(path);
-    else if (c.name === "write") ops.written.add(path);
-    else if (c.name === "edit") ops.edited.add(path);
+  for (const { tool, path } of msgs.flatMap((m) => toolCalls(m)).flatMap(namedFiles)) {
+    if (tool === "read") ops.read.add(path);
+    else if (tool === "write") ops.written.add(path);
+    else ops.edited.add(path);
   }
   return ops;
 }

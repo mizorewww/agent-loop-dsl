@@ -16,7 +16,7 @@ import {
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { convertToLlm, createCodingTools, createReadTool } from "@earendil-works/pi-coding-agent";
-import type { LLMOptions, World } from "./core/types";
+import type { LLMOptions, ToolResult, World } from "./core/types";
 
 export const DEFAULT_RETRY: RetryPolicy = { enabled: true, maxRetries: 4, baseDelayMs: 2000 };
 
@@ -73,7 +73,7 @@ export function piWorld(o: PiWorldOptions): World {
     tools,
 
     async llm(req, signal) {
-      const context = { systemPrompt: req.system, messages: convertToLlm(req.messages), tools: req.tools ? tools : undefined };
+      const context = { systemPrompt: req.system, messages: convertToLlm(req.messages), tools: req.tools };
       const reply = await retryAssistantCall(
         () => o.models.completeSimple(o.model, context, { ...withThinking(req.options, o.thinking), signal, timeoutMs: o.timeoutMs, maxRetries: 0 }),
         o.retry ?? DEFAULT_RETRY, signal, { onRetryScheduled: o.onRetry });
@@ -89,7 +89,9 @@ export function piWorld(o: PiWorldOptions): World {
         role: "toolResult", toolCallId: call.id, toolName: call.name, content: r.result.content ?? [],
         details: r.result.details, usage: r.result.usage, isError: r.isError,
         ...(r.durationMs === undefined ? {} : { durationMs: r.durationMs }), timestamp: Date.now(),
-      } as ToolResultMessage;
+        // scripts receive structured output (bash: { output, exit_code, … }); direct calls do not need it in history
+        ...(ctx.parent && r.result.structuredContent !== undefined ? { structuredContent: r.result.structuredContent } : {}),
+      } as ToolResult;
     },
 
     async readFile(path, signal) {

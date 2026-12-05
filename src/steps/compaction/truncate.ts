@@ -1,4 +1,4 @@
-import { defineCompaction, overWindow, splitByTokens } from "../../lib/compaction";
+import { defineCompaction, pastWindow, splitByTokens } from "../../lib/compaction";
 import { handoffMessage } from "../../lib/msg";
 
 const NOTE = "truncation-note";
@@ -7,7 +7,7 @@ const NOTE = "truncation-note";
  *  about `target` of the window is left. Cuts at pi's cut points, so a tool call never loses its result. */
 export const truncate = ({ threshold = 0.8, target = 0.5 } = {}) => defineCompaction({
   name: "truncate",
-  when: overWindow(threshold),
+  ...pastWindow(threshold),
   rewrite(msgs, ctx) {
     const task = msgs.find((m) => m.role === "user");
     const rest = msgs.filter((m) => m !== task && !(m.role === "custom" && m.customType === NOTE));

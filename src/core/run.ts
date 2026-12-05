@@ -86,7 +86,22 @@ export function tally() {
     tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
     compactions: [] as Omit<Extract<Event, { type: "compaction" }>, "messages">[],
     projections: 0,
+    /** Compaction contracts (remember phase; view projections are counted in `projections` only). */
+    contracts: {
+      violations: { "no-shrink": 0, thrash: 0 }, viewViolations: { "no-shrink": 0, thrash: 0 },
+      boundedFallbacks: 0, boundedExceeded: 0,
+      /** Context after each remember compaction (after bounded's fallback, if any), as a fraction of the window. */
+      postFractions: [] as number[], meanPostFraction: null as number | null,
+    },
   };
+  const post = (turn: number, fraction: number, replace: boolean) => {
+    const c = s.contracts;
+    if (replace && lastPostTurn === turn && c.postFractions.length) c.postFractions[c.postFractions.length - 1] = fraction;
+    else c.postFractions.push(fraction);
+    lastPostTurn = turn;
+    c.meanPostFraction = +(c.postFractions.reduce((a, b) => a + b, 0) / c.postFractions.length).toFixed(4);
+  };
+  let lastPostTurn = -1;
   function add(e: Event) {
     if (e.type === "llm") {
       const u = e.res.usage;
@@ -104,6 +119,12 @@ export function tally() {
     else if (e.type === "compaction") {
       const { messages: _, ...rest } = e;
       if (e.phase === "view") s.projections++; else s.compactions.push(rest);
+      if (e.phase === "remember" && !e.error) post(e.turn, e.after / e.window, false);
+    } else if (e.type === "compaction-violation") {
+      (e.phase === "view" ? s.contracts.viewViolations : s.contracts.violations)[e.kind]++;
+    } else if (e.type === "bounded-fallback") {
+      s.contracts.boundedFallbacks++; if (e.exceeded) s.contracts.boundedExceeded++;
+      post(e.turn, e.after / e.window, true);
     }
   }
   return { add, stats: s };

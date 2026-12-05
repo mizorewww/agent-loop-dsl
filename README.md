@@ -1,6 +1,6 @@
 # agent-loop-dsl
 
-A small TypeScript DSL for agent loops, built on [pi-sdk](https://github.com/earendil-works/pi). Context compaction is part of the loop. `dslh` is a single binary that runs one task with a chosen loop style (pi, Codex, Claude Code, SWE-agent, Gemini CLI, OpenHands, plan-execute). It logs every model call, tool call and compaction.
+A small TypeScript DSL for agent loops, built on [pi-sdk](https://github.com/earendil-works/pi). Context compaction is part of the loop. `dslh` is a single binary that runs one task with a chosen loop style (pi, Codex, Claude Code, SWE-agent, Gemini CLI, plan-execute, and codemode variants of pi and SWE-agent). It logs every model call, tool call and compaction.
 
 ## Idea
 
@@ -36,6 +36,24 @@ The same Rewrite can go in either place. To create one, call `defineCompaction({
 - `splitByTokens` and `keepLastTokens`
 - `summarize` (out of band) and `askInContext` (in context, with tools declared but `toolChoice: "none"`)
 - `mask`, `handoffMessage` and `extractXmlTag`
+
+### Compaction contracts
+
+`defineCompaction` checks two contracts after every compaction that changed the messages:
+- **no-shrink:** tokens(after) ≥ tokens(before).
+- **thrash:** tokens(after) ≥ trigger − δ, with δ = 5% of the window by default (`margin`).
+
+The thrash check applies only to compactions with a token `trigger`: pi, codex, claude-code, gemini-cli and truncate. Count-based ones, such as mask-observations, are checked for shrinking only.
+
+A violation emits a `compaction-violation` event and changes nothing. Faithful styles keep their native behavior, so their violations are findings.
+
+`bounded(r, { limit })` (`steps/compaction/bounded.ts`) is opt-in. When `r` compacts to more than `limit` (a fraction of the window, or tokens), it applies a deterministic fallback. The fallback keeps the task, a note, and the newest messages that fit. If not even the newest turn fits, that turn is kept with its tool outputs cut to fit.
+
+Proposition: if tokens([task, note]) ≤ limit, every compaction through `bounded(r)` yields tokens(out) ≤ limit, for any `r`. Tokens are pi's estimate, and the bound covers only turns where `r` fires. When the task alone is too big, the fallback event says `exceeded: true`.
+
+`--bounded <limit>` wraps any style's `remember` this way. A style with no `remember` step, such as swe-agent, is unaffected.
+
+LLM summaries take an optional `maxTokens` (`summarize`, `askInContext`, and the codex, claude-code and gemini steps). The cap applies to the visible text. With a reasoning model, the request allows maxTokens + 32768 output tokens, because reasoning and answer share `max_tokens` on OpenAI-compatible APIs. pi's own `compact()` uses its own limits.
 
 `agent(spec)` has coding-agent defaults: a system prompt, `llm`, pi tool execution, and stop-when-no-tool-calls. So a style states only what differs from those defaults:
 
@@ -116,10 +134,10 @@ bun --env-file=.env src/cli.ts --style pi --model deepseek-v4.1-flash:1017 \
 ```
 
 ```
-dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|openhands|plan-execute|pi-codemode|swe-agent-codemode> | --program <file.ts>
+dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|pi-codemode|swe-agent-codemode> | --program <file.ts>
      --instruction <file> [--model glm-5.3-flash | provider/id] [--window 131072] [--fuel 3000]
      [--thinking off|…|max (default max)] [--tools direct|codemode-on|codemode-only (default: the style's)]
-     [--log <dir>] [--cwd <dir>] [--base-url URL] [--timeout-ms N] [--record <file>] [--replay <file>]
+     [--bounded <limit>] [--log <dir>] [--cwd <dir>] [--base-url URL] [--timeout-ms N] [--record <file>] [--replay <file>]
 ```
 
 - **`--model`:** a bare id is an Ollama model on the OpenAI-compatible endpoint. `provider/id` selects a model from pi's catalog, using that provider's usual API-key environment variable.
@@ -127,7 +145,7 @@ dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|openhands|plan-execute|p
 - **Exit codes:** 0 when the agent finishes, 2 when it runs out of fuel, 130 when interrupted, and 1 on any other error.
 - **`<log>/` contents:**
   - `events.jsonl`: one line per llm, tool, read, retry or compaction event
-  - `summary.json`: totals, including tokens, `peakContextTokens`, cost, compactions, view projections, and `codemode`. The `codemode` block holds the counts of scripts and nested calls. It also holds `outputChars`, the text that entered the context, against `nestedResultChars`, the text that stayed in scripts.
+  - `summary.json`: totals, including tokens, `peakContextTokens`, cost, compactions, view projections, `contracts`, and `codemode`. The `contracts` block holds violations by kind, bounded fallbacks, and the mean post-compaction size as a fraction of the window. The `codemode` block holds the counts of scripts and nested calls. It also holds `outputChars`, the text that entered the context, against `nestedResultChars`, the text that stayed in scripts.
   - `session/*.jsonl`: the pi session transcript
 
 A `--program` file can export `program(dsl)`, which receives the whole DSL. That way the compiled binary needs no imports:

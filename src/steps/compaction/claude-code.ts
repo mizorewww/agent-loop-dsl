@@ -20,13 +20,16 @@ const CONTINUE = "This session is being continued from a previous conversation t
 const recentFiles = (msgs: Messages) =>
   [...new Set(msgs.flatMap((m) => toolCalls(m)).flatMap(fileOps).map((f) => f.path).reverse())];
 
+const trigger = (window: number) => window - Math.min(33_000, window / 4);
+
 /** Claude Code: at window − min(33k, 25%), summarize in context with the 9-section prompt, then attach the current
  *  contents of up to `maxFiles` recently touched files (through io.readFile, an explicit capability). */
-export const claudeCodeCompact = ({ maxFiles = 5, fileChars = 20_000 } = {}) => defineCompaction({
+export const claudeCodeCompact = ({ maxFiles = 5, fileChars = 20_000, maxTokens = undefined as number | undefined } = {}) => defineCompaction({
   name: "claude-code",
-  when: (msgs, ctx) => tokens(msgs) > ctx.window - Math.min(33_000, ctx.window / 4),
+  when: (msgs, ctx) => tokens(msgs) > trigger(ctx.window),
+  trigger: (ctx) => trigger(ctx.window),
   async rewrite(msgs, ctx) {
-    const answer = await askInContext(msgs, PROMPT, ctx);
+    const answer = await askInContext(msgs, PROMPT, ctx, { maxTokens });
     const summary = extractXmlTag(answer, "summary") ?? answer.replace(/<analysis>[\s\S]*?<\/analysis>/, "").trim();
     const out = [handoffMessage("claude-code-summary", `${CONTINUE}\n${summary}`, msgs)];
     for (const path of recentFiles(msgs).slice(0, maxFiles)) {

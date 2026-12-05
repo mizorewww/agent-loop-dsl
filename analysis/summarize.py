@@ -30,7 +30,7 @@ from datetime import datetime
 from pathlib import Path
 
 PRICE = {"input": 0.30, "cacheRead": 0.006, "output": 1.20}  # USD / 1M tokens
-STYLES = "pi codex claude-code swe-agent gemini-cli openhands plan-execute".split()
+STYLES = "pi codex claude-code swe-agent gemini-cli plan-execute pi-codemode swe-agent-codemode".split()
 AGENT_FAIL = {"NonZeroAgentExitCodeError", "AgentTimeoutError", "ContextWindowExceededError",
               "ContextLengthExceededError", "OutputLengthExceededError", "OutputTokenExceededError"}
 API_OUTAGE = re.compile(r"\b(5\d\d|429)\b|rate limit|overloaded|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|"
@@ -110,6 +110,11 @@ def load_trial(d: Path) -> dict | None:
     style, window = kw.get("style"), int(kw.get("window") or 0)
     if not style:
         return None
+    # experiment factors beyond style: --tools and --bounded become part of the style label
+    if kw.get("tools"):
+        style += f"+{kw['tools']}"
+    if kw.get("bounded") not in (None, ""):
+        style += f"+bounded{kw['bounded']}"
     exc = (r.get("exception_info") or {})
     etype = exc.get("exception_type")
     reward = ((r.get("verifier_result") or {}).get("rewards") or {}).get("reward")
@@ -156,6 +161,7 @@ def load_trial(d: Path) -> dict | None:
         "comp_llm_calls": es["comp_llm"], "input": es["input"], "cacheRead": es["cacheRead"],
         "output": es["output"], "cost": es["cost"], "comp_cost": es["comp_cost"],
         "peak_context": es["peak"], "retries": es["retries"],
+        **contract_cols(summary),
         "agent_sec": secs(r.get("agent_execution")), "verifier_sec": secs(r.get("verifier")),
     }
 
@@ -202,6 +208,19 @@ def mean(xs):
     return st.fmean(xs) if xs else float("nan")
 
 
+def contract_cols(summary: dict | None) -> dict:
+    """Compaction contracts from summary.json (absent in older runs: NaN)."""
+    c = (summary or {}).get("contracts")
+    if not c:
+        return {"no_shrink": float("nan"), "thrash": float("nan"), "bounded_fallbacks": float("nan"),
+                "post_frac_mean": float("nan")}
+    v = c.get("violations") or {}
+    pf = c.get("meanPostFraction")
+    return {"no_shrink": v.get("no-shrink", 0), "thrash": v.get("thrash", 0),
+            "bounded_fallbacks": c.get("boundedFallbacks", 0),
+            "post_frac_mean": pf if pf is not None else float("nan")}
+
+
 def per_style(sel: list[dict]) -> list[dict]:
     groups = defaultdict(list)
     for r in sel:
@@ -232,6 +251,10 @@ def per_style(sel: list[dict]) -> list[dict]:
             "trials_with_compaction": sum(1 for r in sc if r["compactions"] > 0),
             "compactions_failed": sum(r["compactions_failed"] for r in sc),
             "projections_mean": mean([r["projections"] for r in sc]),
+            "no_shrink_total": sum(r["no_shrink"] for r in sc if r["no_shrink"] == r["no_shrink"]),
+            "thrash_total": sum(r["thrash"] for r in sc if r["thrash"] == r["thrash"]),
+            "bounded_fallbacks_total": sum(r["bounded_fallbacks"] for r in sc if r["bounded_fallbacks"] == r["bounded_fallbacks"]),
+            "post_frac_mean": mean([r["post_frac_mean"] for r in sc if r["post_frac_mean"] == r["post_frac_mean"]]),
             "comp_cost_share": (sum(r["comp_cost"] for r in sc) / total_cost) if total_cost else float("nan"),
             "peak_ctx_median": med([r["peak_context"] for r in sc]),
             "peak_ctx_max": max([r["peak_context"] for r in sc], default=0),

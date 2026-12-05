@@ -7,7 +7,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import * as dsl from "./dsl";
 import { guard, OutOfFuel, tally, type IOLog } from "./core/run";
 import { contentText } from "@earendil-works/pi-ai";
-import type { Event, Program, Result, Toolset } from "./core/types";
+import type { Event, Program, Result, Rewrite, Toolset } from "./core/types";
 import { direct } from "./steps/tools/direct";
 import { codemode } from "./steps/tools/codemode";
 import { tokens } from "./lib/compaction";
@@ -17,13 +17,14 @@ import { piWorld, resolveModel } from "./pi";
 const USAGE = `dslh --style <${Object.keys(dsl.styles).join("|")}> | --program <file.ts>
      --instruction <file> [--model glm-5.3-flash | provider/id] [--window 131072] [--fuel 3000]
      [--thinking off|minimal|low|medium|high|xhigh|max (default max)] [--tools direct|codemode-on|codemode-only (default: the style's)]
+     [--bounded <limit: fraction of the window, or tokens> (wrap the style's remember in bounded())]
      [--log <dir>] [--cwd <dir>] [--base-url URL] [--timeout-ms N] [--record <file>] [--replay <file>]`;
 
 const { values: a } = parseArgs({
   options: {
     style: { type: "string" }, program: { type: "string" }, instruction: { type: "string" },
     model: { type: "string", default: "glm-5.3-flash" }, window: { type: "string", default: "131072" },
-    fuel: { type: "string", default: "3000" }, thinking: { type: "string", default: "max" }, tools: { type: "string" }, log: { type: "string" }, cwd: { type: "string" },
+    fuel: { type: "string", default: "3000" }, thinking: { type: "string", default: "max" }, tools: { type: "string" }, bounded: { type: "string" }, log: { type: "string" }, cwd: { type: "string" },
     "base-url": { type: "string" }, "timeout-ms": { type: "string" },
     record: { type: "string" }, replay: { type: "string" }, help: { type: "boolean" },
   },
@@ -53,6 +54,8 @@ if (!THINKING.includes(thinking)) { console.error(`--thinking must be one of ${T
 const TOOLSETS: Record<string, Toolset> = { direct, "codemode-on": codemode({ mode: "on" }), "codemode-only": codemode({ mode: "only" }) };
 const toolset = a.tools === undefined ? undefined : TOOLSETS[a.tools];
 if (a.tools !== undefined && !toolset) { console.error(`--tools must be one of ${Object.keys(TOOLSETS).join("|")}`); process.exit(64); }
+const boundLimit = a.bounded === undefined ? undefined : Number(a.bounded);
+if (boundLimit !== undefined && !(boundLimit > 0)) { console.error("--bounded must be a positive number"); process.exit(64); }
 const { add, stats } = tally();
 
 function log(event: string, data: Record<string, unknown>, brief: string) {
@@ -89,6 +92,12 @@ function onEvent(e: Event) {
     const { messages, ...rest } = e;
     log("compaction", rest, `${e.name} (${e.phase}) ${e.before} -> ${e.after} tokens${e.error ? ` FAILED: ${e.error}` : ""}`);
     if (e.phase === "remember" && !e.error) transcript((s) => s.appendCustomEntry("dslh.compaction", { ...rest, messages }));
+  } else if (e.type === "compaction-violation") {
+    log("compaction-violation", { ...e }, `${e.name} ${e.kind}: ${e.before} -> ${e.after} tokens (trigger ${e.trigger ?? "-"}, margin ${e.margin})`);
+  } else if (e.type === "bounded-fallback") {
+    const { messages, type: _, ...rest } = e;
+    log("bounded-fallback", rest, `${e.before} -> ${e.after} tokens (limit ${Math.round(e.limit)})${e.exceeded ? " EXCEEDED: pinned content is over the limit" : ""}`);
+    transcript((s) => s.appendCustomEntry("dslh.compaction", { ...rest, name: "bounded-fallback", messages }));
   }
 }
 
@@ -114,8 +123,11 @@ try {
     session = SessionManager.create(cwd, `${logDir}/session`);
     transcript((s) => s.appendMessage(user(task) as Parameters<SessionManager["appendMessage"]>[0]));
   }
-  log("start", { style: a.style ?? a.program, tools: a.tools ?? null, model: `${model.provider}/${model.id}`, window, fuel, thinking, cwd }, `${a.style ?? a.program} ${model.provider}/${model.id} window=${window} thinking=${thinking}${a.tools ? ` tools=${a.tools}` : ""}`);
-  result = await main(task, { io, window, tools: toolset, signal: controller.signal });
+  log("start", { style: a.style ?? a.program, tools: a.tools ?? null, bounded: boundLimit ?? null, model: `${model.provider}/${model.id}`, window, fuel, thinking, cwd }, `${a.style ?? a.program} ${model.provider}/${model.id} window=${window} thinking=${thinking}${a.tools ? ` tools=${a.tools}` : ""}`);
+  result = await main(task, {
+    io, window, tools: toolset, signal: controller.signal,
+    ...(boundLimit === undefined ? {} : { remember: (r: Rewrite) => dsl.bounded(r, { limit: boundLimit }) }),
+  });
   exit = result.reason; code = 0;
 } catch (e) {
   error = e instanceof Error ? e.message : String(e);
@@ -124,17 +136,18 @@ try {
   log("error", { error }, error);
 } finally {
   const summary = {
-    style: a.style ?? a.program, tools: a.tools ?? null, model: a.model, window, thinking, exit, error, durationMs: Date.now() - t0,
+    style: a.style ?? a.program, tools: a.tools ?? null, bounded: boundLimit ?? null, model: a.model, window, thinking, exit, error, durationMs: Date.now() - t0,
     turns: result?.turns ?? null, fuelUsed: io ? fuel - io.fuelLeft() : 0,
     finalContextTokens: result ? tokens(result.messages) : null, peakContextTokens: stats.peakContextTokens,
     llmCalls: stats.llmCalls, toolCalls: stats.toolCalls, toolErrors: stats.toolErrors, fileReads: stats.fileReads,
     llmMs: stats.llmMs, toolMs: stats.toolMs, cost: stats.cost, tokens: stats.tokens,
     compactionCount: stats.compactions.length, compactions: stats.compactions, projections: stats.projections,
+    contracts: stats.contracts,
     // codemode: outputChars entered the context; nestedResultChars stayed in the scripts
     codemode: { ...stats.codemode, outputToNestedRatio: stats.codemode.nestedResultChars ? +(stats.codemode.outputChars / stats.codemode.nestedResultChars).toFixed(4) : null },
   };
   if (logDir) writeFileSync(`${logDir}/summary.json`, JSON.stringify(summary, null, 2));
   if (a.record) writeFileSync(a.record, JSON.stringify(record));
-  console.error(`[dslh] exit=${exit} turns=${summary.turns} llm=${stats.llmCalls} tools=${stats.toolCalls} compactions=${stats.compactions.length}${stats.codemode.scripts ? ` scripts=${stats.codemode.scripts} nested=${stats.codemode.nestedCalls}` : ""}`);
+  console.error(`[dslh] exit=${exit} turns=${summary.turns} llm=${stats.llmCalls} tools=${stats.toolCalls} compactions=${stats.compactions.length} violations=${stats.contracts.violations["no-shrink"]}/${stats.contracts.violations.thrash}(no-shrink/thrash)${stats.contracts.boundedFallbacks ? ` fallbacks=${stats.contracts.boundedFallbacks}` : ""}${stats.codemode.scripts ? ` scripts=${stats.codemode.scripts} nested=${stats.codemode.nestedCalls}` : ""}`);
   process.exit(code);
 }

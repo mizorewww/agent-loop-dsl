@@ -38,8 +38,15 @@ export type Event =
   | { type: "script"; call: ToolCall; res: ToolResultMessage; replayed: boolean }
   | { type: "read"; path: string; res: string | undefined; replayed: boolean }
   | { type: "turn"; turn: number; reply: AssistantMessage; results: ToolResultMessage[] }
-  | { type: "compaction"; name: string; phase: Phase; turn: number; before: number; after: number;
-      msgsBefore: number; msgsAfter: number; messages: Messages; error?: string };
+  | { type: "compaction"; name: string; phase: Phase; turn: number; before: number; after: number; window: number;
+      msgsBefore: number; msgsAfter: number; messages: Messages; error?: string }
+  /** A compaction broke a contract (see `defineCompaction`); reported, never enforced. `trigger` is null when the
+   *  compaction has no token trigger. */
+  | { type: "compaction-violation"; name: string; phase: Phase; turn: number; kind: "no-shrink" | "thrash";
+      before: number; after: number; trigger: number | null; margin: number; window: number }
+  /** `bounded` replaced a compaction's result by its fallback. `exceeded`: even the pinned messages are over the limit. */
+  | { type: "bounded-fallback"; name: string; phase: Phase; turn: number; before: number; after: number;
+      limit: number; window: number; exceeded: boolean; messages: Messages };
 
 /** The world as a program sees it: guarded by fuel and record/replay, plus a typed event sink. */
 export interface IO extends World {
@@ -88,6 +95,10 @@ export interface Toolset {
 }
 
 export interface Result { messages: Messages; turns: number; reason: "completed" | "context_overflow" }
-export interface Run { io: IO; window?: number; tools?: Toolset; signal?: AbortSignal }
+export interface Run {
+  io: IO; window?: number; tools?: Toolset; signal?: AbortSignal;
+  /** Wraps the style's whole `remember` step (e.g. `--bounded`: `(r) => bounded(r, { limit })`). */
+  remember?: (r: Rewrite) => Rewrite;
+}
 /** A whole agent: runs under the core's fuel and record/replay, and can call other programs with the same `run`. */
 export type Program = (task: string, run: Run) => Promise<Result>;

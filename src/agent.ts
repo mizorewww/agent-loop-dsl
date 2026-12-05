@@ -45,7 +45,7 @@ export function agent(spec: AgentSpec | (() => AgentSpec)): Program {
       think: s.think ?? llm,
       act: s.act ?? runTools(),
       stop: s.stop ?? noToolCalls,
-      remember: chain(s.remember, "remember"),
+      remember: run.remember ? run.remember(chain(s.remember, "remember")) : chain(s.remember, "remember"),
     }, messages, ctx);
   };
 }

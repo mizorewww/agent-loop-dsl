@@ -9,9 +9,9 @@
 #
 # Env knobs (defaults in brackets):
 #   MODEL [glm-5.3-flash]  STYLE [$DSLH_STYLE or first of STYLES]
-#   STYLES [all 7: pi codex claude-code swe-agent gemini-cli openhands plan-execute]  WINDOWS ["131072 65536 1048576"]  WINDOW [131072]
+#   STYLES [all 6: pi codex claude-code swe-agent gemini-cli plan-execute]  WINDOWS ["131072 65536 1048576"]  WINDOW [131072]
 #   ATTEMPTS [1]  CONCURRENCY [2]  N_TASKS []  TASKS [] (space-separated globs, e.g. "*/regex-log *fix-git")
-#   FUEL []  TOOLS [] (direct|codemode-on|codemode-only; default: the style's)  JOBS_DIR [<repo>/jobs]  DSLH_BINARY [] (override binary for all arches)
+#   FUEL []  TOOLS [] (direct|codemode-on|codemode-only; default: the style's)  BOUNDED [] (--bounded limit)  JOBS_DIR [<repo>/jobs]  DSLH_BINARY [] (override binary for all arches)
 #   EXTRA [] extra harbor flags, e.g. EXTRA="--allow-agent-host ollama.com"
 # OLLAMA_API_KEY / OLLAMA_BASE_URL come from <repo>/.env (never printed).
 set -euo pipefail
@@ -23,7 +23,7 @@ export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
 
 DATASET="${DATASET:-frontier-harness-eval/frontier-harness-eval@v1.1.0}"
 MODEL="${MODEL:-glm-5.3-flash}"
-STYLES="${STYLES:-pi codex claude-code swe-agent gemini-cli openhands plan-execute}"
+STYLES="${STYLES:-pi codex claude-code swe-agent gemini-cli plan-execute}"
 WINDOWS="${WINDOWS:-131072 65536 1048576}"
 WINDOW="${WINDOW:-131072}"
 ATTEMPTS="${ATTEMPTS:-1}"
@@ -42,6 +42,7 @@ harbor_dslh() {  # style window jobname [filter args...]
   local ak=(--ak "style=$style" --ak "window=$window")
   if [[ -n "${FUEL:-}" ]]; then ak+=(--ak "fuel=$FUEL"); fi
   if [[ -n "${TOOLS:-}" ]]; then ak+=(--ak "tools=$TOOLS"); fi
+  if [[ -n "${BOUNDED:-}" ]]; then ak+=(--ak "bounded=$BOUNDED"); fi
   if [[ -n "${DSLH_BINARY:-}" ]]; then ak+=(--ak "binary=$DSLH_BINARY"); fi
   set -x
   harbor run -d "$DATASET" -e docker -a dslh_agent:Dslh -m "$MODEL" "${ak[@]}" \

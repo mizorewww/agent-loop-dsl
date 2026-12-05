@@ -34,6 +34,7 @@ function fileOps(msgs: Messages, previousSummary = ""): FileOperations {
 export const piCompact = (o: { reserve?: number; keepRecent?: number } = {}) => defineCompaction({
   name: "pi",
   when: (msgs, ctx) => shouldCompact(tokens(msgs), ctx.window, settings(ctx.window, o)),
+  trigger: (ctx) => ctx.window - settings(ctx.window, o).reserveTokens,
   async rewrite(msgs, ctx) {
     const s = settings(ctx.window, o);
     const previous = msgs[0]?.role === "compactionSummary" ? msgs[0] : undefined;

@@ -1,5 +1,5 @@
 import {
-  answerText, defineCompaction, estimate, extractXmlTag, inContextRequest, overWindow, splitByTokens, summarize,
+  defineCompaction, estimate, extractXmlTag, inContextRequest, pastWindow, splitByTokens, summarize, summaryText,
 } from "../../lib/compaction";
 import { handoffMessage } from "../../lib/msg";
 
@@ -12,10 +12,10 @@ const VERIFY = "Critically evaluate the <state_snapshot> you just generated. Did
 const SNAPSHOT = "gemini-snapshot";
 
 /** Gemini CLI: past `threshold` of the window, compress the oldest (1 − preserve) of the history into a
- *  <state_snapshot>, then self-verify. Split at a pi cut point (a user or assistant message), by token estimate. */
-export const geminiCompact = ({ threshold = 0.5, preserve = 0.3 } = {}) => defineCompaction({
+ *  <state_snapshot>, then self-verify (each pass capped at `maxTokens`). Split at a pi cut point (a user or assistant message), by token estimate. */
+export const geminiCompact = ({ threshold = 0.5, preserve = 0.3, maxTokens = undefined as number | undefined } = {}) => defineCompaction({
   name: "gemini",
-  when: overWindow(threshold),
+  ...pastWindow(threshold),
   async rewrite(msgs, ctx) {
     const [old, recent] = splitByTokens(msgs, preserve * estimate(msgs));
     if (old.length === 0) return msgs;
@@ -24,12 +24,13 @@ export const geminiCompact = ({ threshold = 0.5, preserve = 0.3 } = {}) => defin
       : "Generate a new <state_snapshot> based on the provided history.";
     // Pass 1 drafts; pass 2 continues that same conversation (draft as the model's own turn) and verifies it.
     // Tools stay declared (the history has tool calls) but are switched off.
-    const ask = inContextRequest(old, `${anchor}\n\nFirst, reason in your scratchpad. Then, generate the updated <state_snapshot>.`, ctx, SYSTEM);
-    if (ctx.overflow) return [handoffMessage(SNAPSHOT, await summarize(old, `${SYSTEM}\n\n${anchor}`, ctx), msgs), ...recent];
+    const cap = { maxTokens };
+    const ask = inContextRequest(old, `${anchor}\n\nFirst, reason in your scratchpad. Then, generate the updated <state_snapshot>.`, ctx, SYSTEM, cap);
+    if (ctx.overflow) return [handoffMessage(SNAPSHOT, await summarize(old, `${SYSTEM}\n\n${anchor}`, ctx, cap), msgs), ...recent];
     const first = await ctx.io.llm(ask, ctx.signal);
-    const draft = answerText(first, "snapshot");
-    const verify = inContextRequest([...ask.messages, first], VERIFY, ctx, SYSTEM);
-    const final = answerText(await ctx.io.llm(verify, ctx.signal), "snapshot");
+    const draft = summaryText(first, "snapshot", cap);
+    const verify = inContextRequest([...ask.messages, first], VERIFY, ctx, SYSTEM, cap);
+    const final = summaryText(await ctx.io.llm(verify, ctx.signal), "snapshot", cap);
     const snapshot = extractXmlTag(final, "state_snapshot") ?? extractXmlTag(draft, "state_snapshot") ?? draft;
     return [handoffMessage(SNAPSHOT, `<state_snapshot>\n${snapshot}\n</state_snapshot>`, msgs), ...recent];
   },

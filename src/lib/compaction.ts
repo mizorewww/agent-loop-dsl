@@ -9,7 +9,7 @@ import type { StreamFn } from "@earendil-works/pi-agent-core";
 import {
   contentText, createAssistantMessageEventStream, getSystemMessageText, isContextOverflow, type AssistantMessage,
 } from "@earendil-works/pi-ai";
-import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
+import { estimateContextTokens, estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { OutOfFuel } from "../core/run";
 import type { AgentMessage, Ctx, Messages, Rewrite } from "../core/types";
 import { stampAfter, user } from "./msg";
@@ -23,24 +23,59 @@ export const estimate = (msgs: Messages): number => msgs.reduce((n, m) => n + es
 /** Trigger: the messages take more than `fraction` of the context window. */
 export const overWindow = (fraction: number) => (msgs: Messages, ctx: Ctx) => tokens(msgs) > fraction * ctx.window;
 
-/** Name a rewrite, give it a trigger, and log a `compaction` event whenever it changes the messages.
- *  A failed compaction is logged and leaves the messages as they were (fuel and aborts still propagate). */
-export function defineCompaction(c: { name: string; when: (msgs: Messages, ctx: Ctx) => boolean; rewrite: Rewrite }): Rewrite {
+/** `when` and `trigger` for a compaction that fires past a fraction of the window. */
+export const pastWindow = (fraction: number) => ({ when: overWindow(fraction), trigger: (ctx: Ctx) => fraction * ctx.window });
+
+/** Default anti-thrash margin δ, as a fraction of the window. */
+export const THRASH_MARGIN = 0.05;
+
+export interface CompactionSpec {
+  name: string;
+  when: (msgs: Messages, ctx: Ctx) => boolean;
+  rewrite: Rewrite;
+  /** The token count above which `when` fires, for the anti-thrash check. Omit for compactions whose trigger is not a
+   *  token threshold (message or observation counts): they are checked for shrinking only. */
+  trigger?: (ctx: Ctx) => number;
+  /** δ for the anti-thrash check, as a fraction of the window (default THRASH_MARGIN). */
+  margin?: number;
+}
+
+/**
+ * Name a rewrite, give it a trigger, and log a `compaction` event whenever it changes the messages. A failed compaction
+ * is logged and leaves the messages as they were (fuel and aborts still propagate).
+ *
+ * Contracts, checked after every compaction that changed the messages and reported as `compaction-violation` events.
+ * They never block or alter the result, so a faithful style keeps its native behavior and its violations are findings:
+ * - no-shrink: tokens(after) ≥ tokens(before).
+ * - thrash: tokens(after) ≥ trigger − δ (δ = margin · window), i.e. the next turn will likely compact again.
+ *   Only for compactions with a token `trigger`.
+ */
+export function defineCompaction(c: CompactionSpec): Rewrite {
   return async (msgs, ctx) => {
     if (!(ctx.overflow && ctx.phase === "remember") && !c.when(msgs, ctx)) return msgs;
-    const log = (out: Messages, error?: string) => ctx.io.emit({
-      type: "compaction", name: c.name, phase: ctx.phase ?? "remember", turn: ctx.turn, before: tokens(msgs),
-      after: tokens(out), msgsBefore: msgs.length, msgsAfter: out.length, messages: out, ...(error ? { error } : {}),
+    const phase = ctx.phase ?? "remember", before = tokens(msgs);
+    const log = (out: Messages, after: number, error?: string) => ctx.io.emit({
+      type: "compaction", name: c.name, phase, turn: ctx.turn, before, after, window: ctx.window,
+      msgsBefore: msgs.length, msgsAfter: out.length, messages: out, ...(error ? { error } : {}),
     });
+    let out: Messages;
     try {
-      const out = await c.rewrite(msgs, ctx);
-      if (out !== msgs) log(out);
-      return out;
+      out = await c.rewrite(msgs, ctx);
     } catch (e) {
       if (e instanceof OutOfFuel || ctx.signal?.aborted) throw e;
-      log(msgs, e instanceof Error ? e.message : String(e));
+      log(msgs, before, e instanceof Error ? e.message : String(e));
       return msgs;
     }
+    if (out === msgs) return out;
+    const after = tokens(out);
+    log(out, after);
+    const trigger = c.trigger?.(ctx) ?? null, margin = (c.margin ?? THRASH_MARGIN) * ctx.window;
+    const violation = (kind: "no-shrink" | "thrash") => ctx.io.emit({
+      type: "compaction-violation", name: c.name, phase, turn: ctx.turn, kind, before, after, trigger, margin, window: ctx.window,
+    });
+    if (after >= before) violation("no-shrink");
+    if (trigger !== null && after >= trigger - margin) violation("thrash");
+    return out;
   };
 }
 
@@ -86,28 +121,65 @@ export function answerText(reply: AssistantMessage, what: string): string {
 
 const SUMMARIZER = "You are a context summarization assistant. Do NOT continue the conversation. ONLY output the summary.";
 
+/** Output headroom for the model's reasoning when a summary is capped (see `SummaryCap`). */
+export const REASONING_HEADROOM = 32_768;
+
+/**
+ * `maxTokens` caps a summary's visible text at that many tokens (pi's estimate: 3.5 chars per token), so a compaction
+ * that keeps K tokens and adds one capped summary has |out| ≤ K + maxTokens (+ its fixed wrapper text).
+ * Interaction with reasoning (thinking max): on OpenAI-compatible APIs reasoning and answer share `max_tokens`, so a cap
+ * sent as-is could be eaten by reasoning and leave no summary. For a reasoning model the request therefore allows
+ * maxTokens + REASONING_HEADROOM output tokens, and the cap is enforced on the visible text: a longer answer is cut
+ * (with a marker inside the budget), and an answer cut off by the output limit is kept if it has text. Unset: unchanged.
+ */
+export interface SummaryCap { maxTokens?: number }
+
+/** Request options for a (possibly capped) summary. */
+export const summaryOptions = (ctx: Ctx, o: SummaryCap) =>
+  o.maxTokens === undefined ? {} : { maxTokens: o.maxTokens + (ctx.io.model.reasoning ? REASONING_HEADROOM : 0) };
+
+const CUT = "\n[summary truncated]";
+
+/** A summary reply's text, held to `maxTokens` when set. */
+export function summaryText(reply: AssistantMessage, what: string, o: SummaryCap = {}): string {
+  if (o.maxTokens === undefined || reply.stopReason !== "length") {
+    const text = answerText(reply, what);
+    return o.maxTokens === undefined ? text : capText(text, o.maxTokens);
+  }
+  const text = contentText(reply.content).trim();
+  if (!text) throw new Error(`${what} hit the output token limit before any text (reasoning used the budget)`);
+  return capText(text, o.maxTokens);
+}
+
+/** Cut text so estimateTextTokens(result) ≤ maxTokens. */
+export function capText(text: string, maxTokens: number): string {
+  if (estimateTextTokens(text) <= maxTokens) return text;
+  const chars = Math.max(0, Math.floor(maxTokens * 3.5) - CUT.length);
+  return chars > 0 ? text.slice(0, chars) + CUT : text.slice(0, Math.floor(maxTokens * 3.5));
+}
+
 /** Out of band: the conversation is serialized into one prompt for a separate summarizer (no tools). */
-export async function summarize(msgs: Messages, instructions: string, ctx: Ctx): Promise<string> {
+export async function summarize(msgs: Messages, instructions: string, ctx: Ctx, o: SummaryCap = {}): Promise<string> {
   const prompt = `<conversation>\n${serializeConversation(convertToLlm(msgs))}\n</conversation>\n\n${instructions}`;
-  const reply = await ctx.io.llm({ system: SUMMARIZER, messages: [user(prompt, msgs)], options: { cacheRetention: "none" } }, ctx.signal);
-  return answerText(reply, "summary");
+  const reply = await ctx.io.llm({ system: SUMMARIZER, messages: [user(prompt, msgs)], options: { cacheRetention: "none", ...summaryOptions(ctx, o) } }, ctx.signal);
+  return summaryText(reply, "summary", o);
 }
 
 /** The request `askInContext` sends: the conversation plus the prompt, tools declared (the history has tool calls
  *  and the prompt cache should hit) but switched off. */
-export const inContextRequest = (msgs: Messages, prompt: string, ctx: Ctx, system = ctx.system) =>
-  ({ system, messages: [...msgs, user(prompt, msgs)], tools: ctx.tools.declare(ctx.io.tools), options: { toolChoice: "none" as const } });
+export const inContextRequest = (msgs: Messages, prompt: string, ctx: Ctx, system = ctx.system, o: SummaryCap = {}) =>
+  ({ system, messages: [...msgs, user(prompt, msgs)], tools: ctx.tools.declare(ctx.io.tools), options: { toolChoice: "none" as const, ...summaryOptions(ctx, o) } });
 
 /**
  * In context: the prompt is appended to the conversation itself (see `inContextRequest`). Falls back to the out-of-band
  * `summarize` (tool outputs truncated, no tools) when the context has overflowed (`ctx.overflow`, or this request
  * overflows) or when the model answers with tool calls only.
  */
-export async function askInContext(msgs: Messages, prompt: string, ctx: Ctx, o: { system?: string } = {}): Promise<string> {
-  if (ctx.overflow) return summarize(msgs, prompt, ctx);
-  const reply = await ctx.io.llm(inContextRequest(msgs, prompt, ctx, o.system), ctx.signal);
-  if (isContextOverflow(reply, ctx.io.model.contextWindow)) return summarize(msgs, prompt, ctx);
-  return answerText(reply, "summary") || summarize(msgs, prompt, ctx);
+export async function askInContext(msgs: Messages, prompt: string, ctx: Ctx, o: { system?: string } & SummaryCap = {}): Promise<string> {
+  if (ctx.overflow) return summarize(msgs, prompt, ctx, o);
+  const reply = await ctx.io.llm(inContextRequest(msgs, prompt, ctx, o.system, o), ctx.signal);
+  if (isContextOverflow(reply, ctx.io.model.contextWindow)) return summarize(msgs, prompt, ctx, o);
+  return summaryText(reply, "summary", o) || summarize(msgs, prompt, ctx, o);
 }
 
 /** A pi `StreamFn` that sends pi's own summarization requests (e.g. `compact()`) through io.llm, so they burn fuel,

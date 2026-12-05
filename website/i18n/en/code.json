@@ -1,9 +1,6 @@
 {
-  "homepage.closing.body": {
-    "message": "The docs cover the loop's structure, the built-in styles, the ways to change the loop, and its theoretical limits."
-  },
   "homepage.closing.title": {
-    "message": "Start with the introduction"
+    "message": "Start reading"
   },
   "homepage.copy": {
     "message": "Copy command"
@@ -12,109 +9,97 @@
     "message": "Get started"
   },
   "homepage.feature.bounded.body": {
-    "message": "Each time defineCompaction fires it checks two contracts: did the messages shrink (no-shrink), and did they land too close to the next trigger (thrash). A violation emits an event and changes nothing. bounded() is an opt-in wrapper: when r compacts to more than limit, it switches to a deterministic fallback. As long as the task and one note fit, the result stays within limit."
+    "message": "Violations become events; bounded() falls back past a limit."
   },
   "homepage.feature.bounded.title": {
-    "message": "Compaction contracts and bounded()"
+    "message": "Contracts and bounded()"
   },
   "homepage.feature.codemode.body": {
-    "message": "The tools field decides how tools reach the model. In codemode the model writes JavaScript that calls functions such as tools.read() inside a QuickJS sandbox, and only the script's output enters the context. Nested calls are ordinary io.tool calls, so they burn fuel and are recorded too."
+    "message": "The model writes a script; only its output enters context."
   },
   "homepage.feature.codemode.title": {
     "message": "Code mode"
   },
   "homepage.feature.io.body": {
-    "message": "A program reaches the outside only through io: llm, tool, readFile and script. Each call burns fuel, so every program terminates. Each call is recorded, and a replay serves the recorded results until the program takes a different path."
+    "message": "Every call is recorded and can be replayed."
   },
   "homepage.feature.io.title": {
-    "message": "Every side effect goes through io"
+    "message": "Side effects through io"
   },
   "homepage.feature.more": {
-    "message": "Read the docs"
+    "message": "Docs"
   },
   "homepage.feature.rewrite.body": {
-    "message": "Every compaction is a Rewrite: messages in, messages out. In view it only changes what the model sees this turn; in remember it replaces the saved history. The same Rewrite fits in either place."
+    "message": "The same Rewrite fits in view or remember."
   },
   "homepage.feature.rewrite.title": {
-    "message": "One type for every compaction"
+    "message": "One Rewrite type"
   },
   "homepage.features.title": {
-    "message": "Compaction is part of the loop"
+    "message": "Built around compaction"
   },
   "homepage.hero.eyebrow": {
-    "message": "A TypeScript DSL built on pi-sdk"
+    "message": "TypeScript DSL on pi-sdk"
   },
   "homepage.hero.lede": {
-    "message": "A turn of the loop is five steps: view, think, act, stop, remember. Context compaction is one of them. Styles such as Codex, Claude Code and SWE-agent are mostly one line of configuration, and they all share the same model, tools and system prompt."
+    "message": "Compaction is a loop step. Most styles are one line."
   },
   "homepage.hero.title": {
-    "message": "Write the agent loop as a program you can compose"
+    "message": "Write the agent loop as a program"
   },
   "homepage.loop.act": {
-    "message": "Runs the tool calls in the reply and returns their results."
+    "message": "Run the tool calls"
   },
   "homepage.loop.body": {
-    "message": "The whole loop is about 30 lines. Data moves between the roles explicitly, and the loop commits each turn's messages itself. The real code has one more branch: on a context overflow it compacts instead of retrying."
+    "message": "The whole loop is about 30 lines."
   },
   "homepage.loop.file": {
     "message": "src/loop.ts (simplified)"
   },
   "homepage.loop.remember": {
-    "message": "Rewrites the saved history. It does not run on the final turn."
+    "message": "Rewrite the saved history"
   },
   "homepage.loop.stop": {
-    "message": "Decides whether to finish. By default: the reply has no tool calls."
+    "message": "Default: no tool calls left"
   },
   "homepage.loop.think": {
-    "message": "Calls the model and returns an AssistantMessage."
+    "message": "Call the model"
   },
   "homepage.loop.title": {
     "message": "One turn, five roles"
   },
   "homepage.loop.view": {
-    "message": "Decides what the model sees this turn. Changes apply to this turn only; the transcript stays as it was."
+    "message": "What the model sees this turn"
   },
   "homepage.meta.description": {
     "message": "A TypeScript DSL on pi-sdk: the agent loop is a composable program, and context compaction is one of its steps."
   },
   "homepage.meta.title": {
-    "message": "Write the agent loop as a composable program"
+    "message": "Write the agent loop as a program"
   },
   "homepage.research.body": {
-    "message": "The repo exists to compare harness design choices, compaction in particular, under controlled conditions. On FrontierHarness Eval every style uses the same model, tools and system prompt; only the loop's steps differ. The plan after that is to let an agent rewrite its own loop."
+    "message": "Controlled comparisons on FrontierHarness Eval."
   },
   "homepage.research.fixed": {
     "message": "Fixed"
   },
-  "homepage.research.fixed.budget": {
-    "message": "Fuel and context window"
-  },
   "homepage.research.fixed.model": {
-    "message": "Model and provider"
+    "message": "Model"
   },
   "homepage.research.fixed.tools": {
-    "message": "Tools: bash, read, edit, write"
-  },
-  "homepage.research.kicker": {
-    "message": "Research goal"
+    "message": "Tools"
   },
   "homepage.research.status": {
-    "message": "An experiment is running. There are no results to report yet."
+    "message": "Experiment running; no results yet."
   },
   "homepage.research.title": {
-    "message": "Change the loop, keep everything else"
+    "message": "Change only the loop"
   },
   "homepage.research.varied": {
     "message": "Varied"
   },
-  "homepage.research.varied.remember": {
-    "message": "remember: how history is compacted"
-  },
   "homepage.research.varied.tools": {
-    "message": "Tool exposure: direct or codemode"
-  },
-  "homepage.research.varied.view": {
-    "message": "view: what the model sees each turn"
+    "message": "direct or codemode"
   },
   "homepage.role.both": {
     "message": "view + remember"
@@ -123,34 +108,25 @@
     "message": "remember: rewrites history"
   },
   "homepage.role.view": {
-    "message": "view: changes this turn only"
-  },
-  "homepage.run.cli": {
-    "message": "dslh runs one task. Its log directory holds events.jsonl (one line per model call, tool call and compaction) and summary.json (tokens, peak context, cost, contract violations)."
-  },
-  "homepage.run.program": {
-    "message": "A --program file exports a function that receives the whole DSL, so the compiled binary can load it without any imports."
-  },
-  "homepage.run.title": {
-    "message": "Run a style, or write your own"
+    "message": "view: this turn only"
   },
   "homepage.style.claudeCode": {
-    "message": "A 9-section summary, plus the current contents of up to 5 recently touched files."
+    "message": "A 9-section summary plus up to 5 recent files."
   },
   "homepage.style.codex": {
-    "message": "At 90% of the window, keep only the real user messages plus one handoff summary."
+    "message": "At 90%: keep user messages, add a handoff summary."
   },
   "homepage.style.geminiCli": {
-    "message": "At 50% of the window, fold the oldest 70% into a self-checked state_snapshot."
+    "message": "At 50%: fold the oldest 70% into a snapshot."
   },
   "homepage.style.pi": {
-    "message": "Near the window limit, summarize everything older than the newest ~20k tokens."
+    "message": "Near the limit: summarize all but the newest ~20k tokens."
   },
   "homepage.style.planExecute": {
-    "message": "Write a plan first and keep it in view every turn; mask old outputs; compact the pi way; nudge after 3 tool errors in a row. The state lives in a closure that is created fresh for each run."
+    "message": "Plan first, keep the plan visible, mask old outputs."
   },
   "homepage.style.sweAgent": {
-    "message": "Nothing is deleted from history; each turn the model sees only the last 5 tool outputs."
+    "message": "Keeps all history; shows only the last 5 outputs."
   },
   "homepage.tabs.label": {
     "message": "Built-in styles"

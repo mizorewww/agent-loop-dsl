@@ -33,9 +33,7 @@ import { codexCompact } from "../steps/compaction/codex";
 /** Codex: at 90% of the window, keep the real user messages plus a handoff summary. */
 export default agent({ remember: codexCompact({ threshold: 0.9 }) });`,
     caption: (
-      <Translate id="homepage.style.codex">
-        达到窗口的 90% 时，只保留真实的用户消息，再加一条 handoff 摘要。
-      </Translate>
+      <Translate id="homepage.style.codex">到 90% 时保留用户消息，加一条 handoff 摘要。</Translate>
     ),
   },
   {
@@ -47,9 +45,7 @@ import { claudeCodeCompact } from "../steps/compaction/claude-code";
 /** Claude Code: a 9-section summary plus the current contents of recently touched files. */
 export default agent({ remember: claudeCodeCompact({ maxFiles: 5 }) });`,
     caption: (
-      <Translate id="homepage.style.claudeCode">
-        生成 9 段式摘要，并附上最近读写过的文件的当前内容，最多 5 个。
-      </Translate>
+      <Translate id="homepage.style.claudeCode">9 段摘要，附最近 5 个文件的内容。</Translate>
     ),
   },
   {
@@ -61,9 +57,7 @@ import { maskObservations } from "../steps/compaction/mask-observations";
 /** SWE-agent: nothing is ever deleted; the model sees only the last 5 tool outputs. */
 export default agent({ view: maskObservations({ keepLast: 5 }) });`,
     caption: (
-      <Translate id="homepage.style.sweAgent">
-        历史里什么都不删，模型每轮只看到最近 5 个 tool 输出。
-      </Translate>
+      <Translate id="homepage.style.sweAgent">历史全部保留，只显示最近 5 个输出。</Translate>
     ),
   },
   {
@@ -75,9 +69,7 @@ import { geminiCompact } from "../steps/compaction/gemini";
 /** Gemini CLI: at 50% of the window, fold the oldest 70% into a self-verified <state_snapshot>. */
 export default agent({ remember: geminiCompact({ threshold: 0.5, preserve: 0.3 }) });`,
     caption: (
-      <Translate id="homepage.style.geminiCli">
-        达到窗口的 50% 时，把最早的 70% 折叠成一个经过自检的 state_snapshot。
-      </Translate>
+      <Translate id="homepage.style.geminiCli">到 50% 时把最早的 70% 折叠成快照。</Translate>
     ),
   },
   {
@@ -89,9 +81,7 @@ import { piCompact } from "../steps/compaction/pi";
 /** pi: near the window limit, summarize everything but the newest ~20k tokens. */
 export default agent({ remember: piCompact() });`,
     caption: (
-      <Translate id="homepage.style.pi">
-        接近窗口上限时，把最新约 20k token 之前的内容全部总结掉。
-      </Translate>
+      <Translate id="homepage.style.pi">接近上限时，总结最新约 20k token 之前的内容。</Translate>
     ),
   },
   {
@@ -109,9 +99,7 @@ export default agent(() => {
   };
 });`,
     caption: (
-      <Translate id="homepage.style.planExecute">
-        先写计划，并让计划每轮都可见；遮盖旧输出；用 pi 的 compaction；连续 3 次 tool 出错后提醒一次。状态放在闭包里，每次运行重新创建。
-      </Translate>
+      <Translate id="homepage.style.planExecute">先写计划并保持可见，遮盖旧输出。</Translate>
     ),
   },
 ];
@@ -119,7 +107,7 @@ export default agent(() => {
 function RoleBadge({role}: {role: Role}): ReactNode {
   const label =
     role === 'view'
-      ? translate({id: 'homepage.role.view', message: 'view：只改本轮所见'})
+      ? translate({id: 'homepage.role.view', message: 'view：只改本轮'})
       : role === 'remember'
         ? translate({id: 'homepage.role.remember', message: 'remember：改写历史'})
         : translate({id: 'homepage.role.both', message: 'view + remember'});
@@ -196,12 +184,10 @@ function Hero(): ReactNode {
           <Translate id="homepage.hero.eyebrow">基于 pi-sdk 的 TypeScript DSL</Translate>
         </p>
         <Heading as="h1" className={styles.title}>
-          <Translate id="homepage.hero.title">把 agent loop 写成可以组合的程序</Translate>
+          <Translate id="homepage.hero.title">把 agent loop 写成程序</Translate>
         </Heading>
         <p className={styles.lede}>
-          <Translate id="homepage.hero.lede">
-            一轮 loop 分成 view、think、act、stop、remember 五步，context compaction 是其中一步。Codex、Claude Code、SWE-agent 等 style 大多只需一行配置，并且共用同一套模型、工具和 system prompt。
-          </Translate>
+          <Translate id="homepage.hero.lede">compaction 是 loop 的一步，多数 style 只要一行。</Translate>
         </p>
         <div className={styles.ctas}>
           <Link className={clsx(styles.button, styles.buttonPrimary)} to={DOCS}>
@@ -235,23 +221,23 @@ const LOOP = `for (let turn = 1; ; turn++) {
 const ROLES: {name: string; desc: ReactNode}[] = [
   {
     name: 'view',
-    desc: <Translate id="homepage.loop.view">决定模型这一轮看到什么。改动只作用于本轮，transcript 不变。</Translate>,
+    desc: <Translate id="homepage.loop.view">本轮模型看到什么</Translate>,
   },
   {
     name: 'think',
-    desc: <Translate id="homepage.loop.think">调用模型，返回一条 AssistantMessage。</Translate>,
+    desc: <Translate id="homepage.loop.think">调用模型</Translate>,
   },
   {
     name: 'act',
-    desc: <Translate id="homepage.loop.act">执行回复里的 tool call，返回 tool 结果。</Translate>,
+    desc: <Translate id="homepage.loop.act">执行 tool call</Translate>,
   },
   {
     name: 'stop',
-    desc: <Translate id="homepage.loop.stop">判断是否结束。默认规则是回复里没有 tool call。</Translate>,
+    desc: <Translate id="homepage.loop.stop">默认：没有 tool call 就结束</Translate>,
   },
   {
     name: 'remember',
-    desc: <Translate id="homepage.loop.remember">改写保存下来的历史。最后一轮不会运行。</Translate>,
+    desc: <Translate id="homepage.loop.remember">改写保存的历史</Translate>,
   },
 ];
 
@@ -265,9 +251,7 @@ function LoopSection(): ReactNode {
             <Translate id="homepage.loop.title">一轮 loop，五个角色</Translate>
           </Heading>
           <p className={styles.body}>
-            <Translate id="homepage.loop.body">
-              整个 loop 大约 30 行。数据在角色之间显式传递，每一轮的消息由 loop 自己提交。真实代码只多一个分支：context 溢出时先做 compaction，而不是重试。
-            </Translate>
+            <Translate id="homepage.loop.body">整个 loop 约 30 行。</Translate>
           </p>
         </div>
         <CodeWindow file={translate({id: 'homepage.loop.file', message: 'src/loop.ts（简化）'})}>
@@ -302,11 +286,9 @@ interface Feature {
 
 const FEATURES: Feature[] = [
   {
-    title: <Translate id="homepage.feature.rewrite.title">compaction 只有一个类型</Translate>,
+    title: <Translate id="homepage.feature.rewrite.title">一个 Rewrite 类型</Translate>,
     body: (
-      <Translate id="homepage.feature.rewrite.body">
-        每个 compaction 都是 Rewrite：输入消息列表，输出消息列表。放进 view，它只影响模型这一轮看到的内容；放进 remember，它会替换保存的历史。同一个 Rewrite 两处都能放。
-      </Translate>
+      <Translate id="homepage.feature.rewrite.body">同一个 Rewrite 可放进 view 或 remember。</Translate>
     ),
     file: 'src/core/types.ts',
     code: `type Rewrite = (msgs: AgentMessage[], ctx: Ctx) =>
@@ -319,25 +301,18 @@ agent({ remember: truncate() }); // rewrites history`,
   {
     title: <Translate id="homepage.feature.io.title">副作用都经过 io</Translate>,
     body: (
-      <Translate id="homepage.feature.io.body">
-        program 只能通过 io 接触外部：llm、tool、readFile、script。每次调用都消耗 fuel，所以 program 一定会终止。每次调用都会记录下来，回放时一直返回记录的结果，直到 program 走上另一条路径。
-      </Translate>
+      <Translate id="homepage.feature.io.body">每次调用都被记录，可以回放。</Translate>
     ),
     file: 'shell',
     language: 'bash',
-    code: `dslh --style codex --instruction task.md \\
-  --fuel 3000 --record run.json --log runs/codex
-
-# serve recorded results instead of calling the model
+    code: `dslh --style codex --instruction task.md --record run.json
 dslh --style codex --instruction task.md --replay run.json`,
     to: '/docs/running-and-experiments',
   },
   {
-    title: <Translate id="homepage.feature.bounded.title">compaction 契约与 bounded()</Translate>,
+    title: <Translate id="homepage.feature.bounded.title">契约与 bounded()</Translate>,
     body: (
-      <Translate id="homepage.feature.bounded.body">
-        defineCompaction 每次触发都检查两条契约：压缩后是否变小（no-shrink），以及压缩后是否离下一次触发线太近（thrash）。违反时只发一个事件，不改变行为。bounded() 是可选的包装：r 压缩后超出 limit 时，改用确定性的 fallback。只要 task 和一条说明本身放得下，结果就不会超过 limit。
-      </Translate>
+      <Translate id="homepage.feature.bounded.body">契约违反记为事件；超出 limit 时 bounded() 回退。</Translate>
     ),
     file: 'my-style.ts',
     code: `// cap a remember step at 60% of the window
@@ -350,9 +325,7 @@ agent({
   {
     title: <Translate id="homepage.feature.codemode.title">code mode</Translate>,
     body: (
-      <Translate id="homepage.feature.codemode.body">
-        tools 字段决定工具怎样交给模型。在 codemode 下，模型写一段 JavaScript，在 QuickJS 沙箱里调用 tools.read() 等函数，只有脚本的输出进入 context。嵌套调用仍是普通的 io.tool 调用，同样消耗 fuel、被记录。
-      </Translate>
+      <Translate id="homepage.feature.codemode.body">模型写脚本调用工具，只有输出进入 context。</Translate>
     ),
     file: 'src/styles/pi-codemode.ts',
     code: `export default agent({
@@ -368,7 +341,7 @@ function Features(): ReactNode {
     <section className={styles.section}>
       <div className={styles.wrapWide}>
         <Heading as="h2" className={clsx(styles.h2, styles.sectionHead)}>
-          <Translate id="homepage.features.title">compaction 是 loop 的一部分</Translate>
+          <Translate id="homepage.features.title">围绕 compaction 设计</Translate>
         </Heading>
         <div className={styles.featureGrid}>
           {FEATURES.map((f) => (
@@ -381,7 +354,7 @@ function Features(): ReactNode {
                 <Code code={f.code} language={f.language} />
               </CodeWindow>
               <Link to={f.to} className={styles.more}>
-                <Translate id="homepage.feature.more">阅读文档</Translate>
+                <Translate id="homepage.feature.more">文档</Translate>
                 <span aria-hidden="true"> →</span>
               </Link>
             </article>
@@ -396,24 +369,25 @@ function Features(): ReactNode {
 // Research goal
 
 function Research(): ReactNode {
+  const fixed = [
+    translate({id: 'homepage.research.fixed.model', message: '模型'}),
+    translate({id: 'homepage.research.fixed.tools', message: '工具'}),
+    'system prompt',
+  ];
+  const varied = ['view', 'remember', translate({id: 'homepage.research.varied.tools', message: 'direct 或 codemode'})];
   return (
     <section className={styles.section}>
       <div className={clsx(styles.wrapWide, styles.split)}>
         <div className={styles.splitText}>
-          <p className={styles.kicker}>
-            <Translate id="homepage.research.kicker">研究目标</Translate>
-          </p>
           <Heading as="h2" className={styles.h2}>
-            <Translate id="homepage.research.title">只换 loop，其他都不变</Translate>
+            <Translate id="homepage.research.title">只换 loop</Translate>
           </Heading>
           <p className={styles.body}>
-            <Translate id="homepage.research.body">
-              这个仓库用来在受控条件下比较 harness 的设计选择，重点是 compaction。在 FrontierHarness Eval 上，每个 style 用同一个模型、同一组工具和同一个 system prompt，差别只在 loop 的各个步骤。之后的计划是让 agent 改写自己的 loop。
-            </Translate>
+            <Translate id="homepage.research.body">在 FrontierHarness Eval 上做受控对比。</Translate>
           </p>
           <p className={styles.status}>
             <span className={styles.statusDot} aria-hidden="true" />
-            <Translate id="homepage.research.status">实验正在运行，目前没有可以报告的结果。</Translate>
+            <Translate id="homepage.research.status">实验进行中，暂无结果。</Translate>
           </p>
         </div>
         <div className={styles.compare}>
@@ -422,16 +396,9 @@ function Research(): ReactNode {
               <Translate id="homepage.research.fixed">固定</Translate>
             </p>
             <ul>
-              <li>
-                <Translate id="homepage.research.fixed.model">模型与 provider</Translate>
-              </li>
-              <li>
-                <Translate id="homepage.research.fixed.tools">工具：bash、read、edit、write</Translate>
-              </li>
-              <li>system prompt</li>
-              <li>
-                <Translate id="homepage.research.fixed.budget">fuel 与 context window</Translate>
-              </li>
+              {fixed.map((x) => (
+                <li key={x}>{x}</li>
+              ))}
             </ul>
           </div>
           <div className={styles.compareCol}>
@@ -439,65 +406,10 @@ function Research(): ReactNode {
               <Translate id="homepage.research.varied">变化</Translate>
             </p>
             <ul>
-              <li>
-                <Translate id="homepage.research.varied.view">view：模型每轮看到什么</Translate>
-              </li>
-              <li>
-                <Translate id="homepage.research.varied.remember">remember：历史怎样被压缩</Translate>
-              </li>
-              <li>
-                <Translate id="homepage.research.varied.tools">工具暴露方式：direct 或 codemode</Translate>
-              </li>
+              {varied.map((x) => (
+                <li key={x}>{x}</li>
+              ))}
             </ul>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Run
-
-const RUN = `bun install
-bun --env-file=.env src/cli.ts \\
-  --style codex --model deepseek-v4.1-flash:1017 \\
-  --instruction task.md --cwd ./repo \\
-  --window 16384 --log runs/codex`;
-
-const PROGRAM = `// dslh --program my-loop.ts --instruction task.md
-export const program = (d) => d.agent({
-  view: d.maskObservations({ keepLast: 3 }),
-  remember: d.truncate({ threshold: 0.7 }),
-});`;
-
-function Run(): ReactNode {
-  return (
-    <section className={styles.section}>
-      <div className={styles.wrapWide}>
-        <Heading as="h2" className={clsx(styles.h2, styles.sectionHead)}>
-          <Translate id="homepage.run.title">运行一个 style，或者写自己的</Translate>
-        </Heading>
-        <div className={styles.runGrid}>
-          <div>
-            <p className={styles.featureBody}>
-              <Translate id="homepage.run.cli">
-                dslh 一次运行一个任务。日志目录里有 events.jsonl（每次模型调用、tool 调用和 compaction 各一行）和 summary.json（token、峰值 context、成本、契约违反次数）。
-              </Translate>
-            </p>
-            <CodeWindow file="shell">
-              <Code code={RUN} language="bash" />
-            </CodeWindow>
-          </div>
-          <div>
-            <p className={styles.featureBody}>
-              <Translate id="homepage.run.program">
-                --program 文件导出一个函数，参数是整个 DSL，所以编译好的二进制不需要任何 import 就能加载它。
-              </Translate>
-            </p>
-            <CodeWindow file="my-loop.ts">
-              <Code code={PROGRAM} />
-            </CodeWindow>
           </div>
         </div>
       </div>
@@ -510,11 +422,8 @@ function Closing(): ReactNode {
     <section className={clsx(styles.section, styles.closing)}>
       <div className={styles.wrap}>
         <Heading as="h2" className={styles.h2}>
-          <Translate id="homepage.closing.title">从项目简介开始</Translate>
+          <Translate id="homepage.closing.title">开始阅读文档</Translate>
         </Heading>
-        <p className={styles.body}>
-          <Translate id="homepage.closing.body">文档会依次讲 loop 的结构、内置 style、改写 loop 的方式和理论边界。</Translate>
-        </p>
         <div className={styles.ctas}>
           <Link className={clsx(styles.button, styles.buttonPrimary)} to={DOCS}>
             <Translate id="homepage.cta.start">开始阅读</Translate>
@@ -541,7 +450,6 @@ export default function Home(): ReactNode {
         <LoopSection />
         <Features />
         <Research />
-        <Run />
         <Closing />
       </main>
     </Layout>

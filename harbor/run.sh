@@ -11,7 +11,7 @@
 #   MODEL [glm-5.3-flash]  STYLE [$DSLH_STYLE or first of STYLES]
 #   STYLES [all 7: pi codex claude-code swe-agent gemini-cli openhands plan-execute]  WINDOWS ["131072 65536 1048576"]  WINDOW [131072]
 #   ATTEMPTS [1]  CONCURRENCY [2]  N_TASKS []  TASKS [] (space-separated globs, e.g. "*/regex-log *fix-git")
-#   FUEL []  JOBS_DIR [<repo>/jobs]  DSLH_BINARY [] (override binary for all arches)
+#   FUEL []  TOOLS [] (direct|codemode-on|codemode-only; default: the style's)  JOBS_DIR [<repo>/jobs]  DSLH_BINARY [] (override binary for all arches)
 #   EXTRA [] extra harbor flags, e.g. EXTRA="--allow-agent-host ollama.com"
 # OLLAMA_API_KEY / OLLAMA_BASE_URL come from <repo>/.env (never printed).
 set -euo pipefail
@@ -41,6 +41,7 @@ harbor_dslh() {  # style window jobname [filter args...]
   local style=$1 window=$2 name=$3; shift 3
   local ak=(--ak "style=$style" --ak "window=$window")
   if [[ -n "${FUEL:-}" ]]; then ak+=(--ak "fuel=$FUEL"); fi
+  if [[ -n "${TOOLS:-}" ]]; then ak+=(--ak "tools=$TOOLS"); fi
   if [[ -n "${DSLH_BINARY:-}" ]]; then ak+=(--ak "binary=$DSLH_BINARY"); fi
   set -x
   harbor run -d "$DATASET" -e docker -a dslh_agent:Dslh -m "$MODEL" "${ak[@]}" \

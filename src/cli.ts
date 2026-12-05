@@ -6,21 +6,24 @@ import { parseArgs } from "node:util";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import * as dsl from "./dsl";
 import { guard, OutOfFuel, tally, type IOLog } from "./core/run";
-import type { Event, Program, Result } from "./core/types";
+import { contentText } from "@earendil-works/pi-ai";
+import type { Event, Program, Result, Toolset } from "./core/types";
+import { direct } from "./steps/tools/direct";
+import { codemode } from "./steps/tools/codemode";
 import { tokens } from "./lib/compaction";
 import { toolCalls, user } from "./lib/msg";
 import { piWorld, resolveModel } from "./pi";
 
 const USAGE = `dslh --style <${Object.keys(dsl.styles).join("|")}> | --program <file.ts>
      --instruction <file> [--model glm-5.3-flash | provider/id] [--window 131072] [--fuel 3000]
-     [--thinking off|minimal|low|medium|high|xhigh|max (default max)]
+     [--thinking off|minimal|low|medium|high|xhigh|max (default max)] [--tools direct|codemode-on|codemode-only (default: the style's)]
      [--log <dir>] [--cwd <dir>] [--base-url URL] [--timeout-ms N] [--record <file>] [--replay <file>]`;
 
 const { values: a } = parseArgs({
   options: {
     style: { type: "string" }, program: { type: "string" }, instruction: { type: "string" },
     model: { type: "string", default: "glm-5.3-flash" }, window: { type: "string", default: "131072" },
-    fuel: { type: "string", default: "3000" }, thinking: { type: "string", default: "max" }, log: { type: "string" }, cwd: { type: "string" },
+    fuel: { type: "string", default: "3000" }, thinking: { type: "string", default: "max" }, tools: { type: "string" }, log: { type: "string" }, cwd: { type: "string" },
     "base-url": { type: "string" }, "timeout-ms": { type: "string" },
     record: { type: "string" }, replay: { type: "string" }, help: { type: "boolean" },
   },
@@ -47,6 +50,9 @@ const window = Number(a.window), fuel = Number(a.fuel);
 const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 const thinking = a.thinking as (typeof THINKING)[number];
 if (!THINKING.includes(thinking)) { console.error(`--thinking must be one of ${THINKING.join("|")}`); process.exit(64); }
+const TOOLSETS: Record<string, Toolset> = { direct, "codemode-on": codemode({ mode: "on" }), "codemode-only": codemode({ mode: "only" }) };
+const toolset = a.tools === undefined ? undefined : TOOLSETS[a.tools];
+if (a.tools !== undefined && !toolset) { console.error(`--tools must be one of ${Object.keys(TOOLSETS).join("|")}`); process.exit(64); }
 const { add, stats } = tally();
 
 function log(event: string, data: Record<string, unknown>, brief: string) {
@@ -70,8 +76,11 @@ function onEvent(e: Event) {
       ...(r.errorMessage ? { error: r.errorMessage.slice(0, 300) } : {}),
     }, `in=${u.input} out=${u.output} calls=${toolCalls(r).length} ${r.durationMs ?? "?"}ms${e.replayed ? " (replayed)" : ""}`);
   } else if (e.type === "tool") {
-    log("tool", { name: e.call.name, ms: e.res.durationMs, error: e.res.isError, replayed: e.replayed },
-      `${e.call.name}${e.res.isError ? " ERROR" : ""} ${e.res.durationMs ?? "?"}ms`);
+    log("tool", { name: e.call.name, ms: e.res.durationMs, error: e.res.isError, replayed: e.replayed, ...(e.parent ? { parent: e.parent } : {}) },
+      `${e.parent ? "  ↳ " : ""}${e.call.name}${e.res.isError ? " ERROR" : ""} ${e.res.durationMs ?? "?"}ms`);
+  } else if (e.type === "script") {
+    const chars = contentText(e.res.content).length;
+    log("codemode", { id: e.call.id, error: e.res.isError, outputChars: chars, replayed: e.replayed }, `${e.res.isError ? "FAILED " : ""}output ${chars} chars`);
   } else if (e.type === "read") {
     log("read", { path: e.path, ok: e.res !== undefined, replayed: e.replayed }, e.path);
   } else if (e.type === "turn") {
@@ -105,8 +114,8 @@ try {
     session = SessionManager.create(cwd, `${logDir}/session`);
     transcript((s) => s.appendMessage(user(task) as Parameters<SessionManager["appendMessage"]>[0]));
   }
-  log("start", { style: a.style ?? a.program, model: `${model.provider}/${model.id}`, window, fuel, thinking, cwd }, `${a.style ?? a.program} ${model.provider}/${model.id} window=${window} thinking=${thinking}`);
-  result = await main(task, { io, window, signal: controller.signal });
+  log("start", { style: a.style ?? a.program, tools: a.tools ?? null, model: `${model.provider}/${model.id}`, window, fuel, thinking, cwd }, `${a.style ?? a.program} ${model.provider}/${model.id} window=${window} thinking=${thinking}${a.tools ? ` tools=${a.tools}` : ""}`);
+  result = await main(task, { io, window, tools: toolset, signal: controller.signal });
   exit = result.reason; code = 0;
 } catch (e) {
   error = e instanceof Error ? e.message : String(e);
@@ -115,15 +124,17 @@ try {
   log("error", { error }, error);
 } finally {
   const summary = {
-    style: a.style ?? a.program, model: a.model, window, thinking, exit, error, durationMs: Date.now() - t0,
+    style: a.style ?? a.program, tools: a.tools ?? null, model: a.model, window, thinking, exit, error, durationMs: Date.now() - t0,
     turns: result?.turns ?? null, fuelUsed: io ? fuel - io.fuelLeft() : 0,
-    finalContextTokens: result ? tokens(result.messages) : null,
+    finalContextTokens: result ? tokens(result.messages) : null, peakContextTokens: stats.peakContextTokens,
     llmCalls: stats.llmCalls, toolCalls: stats.toolCalls, toolErrors: stats.toolErrors, fileReads: stats.fileReads,
     llmMs: stats.llmMs, toolMs: stats.toolMs, cost: stats.cost, tokens: stats.tokens,
     compactionCount: stats.compactions.length, compactions: stats.compactions, projections: stats.projections,
+    // codemode: outputChars entered the context; nestedResultChars stayed in the scripts
+    codemode: { ...stats.codemode, outputToNestedRatio: stats.codemode.nestedResultChars ? +(stats.codemode.outputChars / stats.codemode.nestedResultChars).toFixed(4) : null },
   };
   if (logDir) writeFileSync(`${logDir}/summary.json`, JSON.stringify(summary, null, 2));
   if (a.record) writeFileSync(a.record, JSON.stringify(record));
-  console.error(`[dslh] exit=${exit} turns=${summary.turns} llm=${stats.llmCalls} tools=${stats.toolCalls} compactions=${stats.compactions.length}`);
+  console.error(`[dslh] exit=${exit} turns=${summary.turns} llm=${stats.llmCalls} tools=${stats.toolCalls} compactions=${stats.compactions.length}${stats.codemode.scripts ? ` scripts=${stats.codemode.scripts} nested=${stats.codemode.nestedCalls}` : ""}`);
   process.exit(code);
 }

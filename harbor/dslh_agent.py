@@ -16,6 +16,7 @@ Agent kwargs (`--ak key=value`), each falling back to an env var:
   window  DSLH_WINDOW  (default 131072)
   fuel    DSLH_FUEL    (optional; passed as --fuel N when set; dslh's default is 3000)
   thinking DSLH_THINKING (default max; off|minimal|low|medium|high|xhigh|max, every model call)
+  tools   DSLH_TOOLS   (optional; direct|codemode-on|codemode-only, passed as --tools; default: the style's own)
   binary  DSLH_BINARY  (optional; host path of one binary used for every arch)
   bin_dir DSLH_BIN_DIR (default <repo>/dist; holds dslh-linux-x64 / dslh-linux-arm64)
   extra_args DSLH_EXTRA_ARGS (optional; appended verbatim to the command line)
@@ -55,6 +56,7 @@ class Dslh(BaseInstalledAgent):
         window: int | str | None = None,
         fuel: int | str | None = None,
         thinking: str | None = None,
+        tools: str | None = None,
         binary: str | None = None,
         bin_dir: str | None = None,
         extra_args: str | None = None,
@@ -69,6 +71,7 @@ class Dslh(BaseInstalledAgent):
         fuel = _pick(fuel, "DSLH_FUEL")
         self._fuel = int(fuel) if fuel not in (None, "") else None
         self._thinking = str(_pick(thinking, "DSLH_THINKING", "max"))
+        self._tools = _pick(tools, "DSLH_TOOLS") or None
         self._binary = _pick(binary, "DSLH_BINARY")
         self._bin_dir = Path(_pick(bin_dir, "DSLH_BIN_DIR", str(REPO / "dist")))
         self._extra_args = _pick(extra_args, "DSLH_EXTRA_ARGS", "")
@@ -80,7 +83,8 @@ class Dslh(BaseInstalledAgent):
     def to_agent_info(self):
         # Make style/window/thinking visible in result.json so grid runs are distinguishable.
         info = super().to_agent_info()
-        return info.model_copy(update={"name": f"dslh-{self._style}-w{self._window}-t{self._thinking}"})
+        tools = f"-{self._tools}" if self._tools else ""
+        return info.model_copy(update={"name": f"dslh-{self._style}{tools}-w{self._window}-t{self._thinking}"})
 
     def get_version_command(self) -> str | None:
         # The binary's content hash identifies the build (dslh has no --version).
@@ -145,6 +149,7 @@ class Dslh(BaseInstalledAgent):
             "--model", shlex.quote(self._model_id()),
             "--window", str(self._window),
             "--thinking", shlex.quote(self._thinking),
+            *(["--tools", shlex.quote(self._tools)] if self._tools else []),
             "--log", log_dir,
             "--cwd", '"$PWD"',
         ]
@@ -153,7 +158,7 @@ class Dslh(BaseInstalledAgent):
         if self._extra_args:
             flags.append(self._extra_args)
         meta = json.dumps(
-            {"style": self._style, "window": self._window, "fuel": self._fuel, "thinking": self._thinking,
+            {"style": self._style, "window": self._window, "fuel": self._fuel, "thinking": self._thinking, "tools": self._tools,
              "model": self._model_id()}
         )
         # tee keeps output when the CLI fails; the CLI's exit status is the run's.

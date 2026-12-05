@@ -1,0 +1,23 @@
+{
+  "name": "agent-loop-dsl",
+  "type": "module",
+  "private": true,
+  "bin": { "dslh": "src/cli.ts" },
+  "scripts": {
+    "dslh": "bun src/cli.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "bun test",
+    "build": "bun build --compile src/cli.ts --outfile dist/dslh",
+    "build:linux": "bun build --compile --target=bun-linux-x64 src/cli.ts --outfile dist/dslh-linux-x64 && bun build --compile --target=bun-linux-arm64 src/cli.ts --outfile dist/dslh-linux-arm64",
+    "build:all": "bun run build && bun run build:linux"
+  },
+  "dependencies": {
+    "@earendil-works/pi-agent-core": "^1.8.0",
+    "@earendil-works/pi-ai": "^1.8.0",
+    "@earendil-works/pi-coding-agent": "^1.8.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}

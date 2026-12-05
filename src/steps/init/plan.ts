@@ -1,8 +1,8 @@
-import type { Step } from "../../core";
-import { textOf, user } from "../../lib/msg";
+import type { Rewrite } from "../../core/types";
+import { askInContext } from "../../lib/compaction";
 
-/** Plan-and-execute: ask for a numbered plan (no tools) before the loop; stored in mem.plan. */
-export const plan: Step = async (s, io) => {
-  const a = await io.llm({ system: s.system, messages: [...s.messages, user("Before acting, write a short numbered plan. Do not call tools.")] });
-  return { ...s, mem: { ...s.mem, plan: textOf(a) } };
+/** Plan-and-execute: before the first turn, ask for a numbered plan (tools off) and hand it to `onPlan`. */
+export const plan = (onPlan: (plan: string) => void): Rewrite => async (msgs, ctx) => {
+  onPlan(await askInContext(msgs, "Before acting, write a short numbered plan. Do not call tools.", ctx));
+  return msgs;
 };

@@ -1,12 +1,21 @@
-import type { Step } from "../../core";
-import { user } from "../../lib/msg";
+import type { AgentMessage, Rewrite } from "../../core/types";
+import { handoffMessage } from "../../lib/msg";
 
-/** After `k` failing tool results in a row, append a nudge to step back and revise the plan. */
-export const reflectOnErrors = (k = 3): Step => async (s) => {
-  const results = s.fresh.filter((m) => m.role === "toolResult");
-  const streak = results.length === 0 ? (s.mem.errStreak as number ?? 0)
-    : results.every((m) => m.role === "toolResult" && m.isError) ? (s.mem.errStreak as number ?? 0) + results.length : 0;
-  if (streak < k) return { ...s, mem: { ...s.mem, errStreak: streak } };
-  const nudge = user(`${streak} tool errors in a row. Stop, reflect on what is going wrong, and revise your plan before continuing.`);
-  return { ...s, messages: [...s.messages, nudge], mem: { ...s.mem, errStreak: 0 } };
+const NUDGE = "nudge";
+
+/** Failing tool results in a row at the end of the transcript, back to the last success or nudge. */
+function errorStreak(msgs: AgentMessage[]): number {
+  let n = 0;
+  for (const m of msgs.toReversed()) {
+    if (m.role === "custom" && m.customType === NUDGE) break;
+    if (m.role === "toolResult") { if (!m.isError) break; n++; }
+  }
+  return n;
+}
+
+/** After `k` failing tool calls in a row, append a nudge to step back and revise the plan. */
+export const reflectOnErrors = (k = 3): Rewrite => (msgs) => {
+  const streak = errorStreak(msgs);
+  if (streak < k || msgs.at(-1)?.role !== "toolResult") return msgs;
+  return [...msgs, handoffMessage(NUDGE, `${streak} tool errors in a row. Stop, reflect on what is going wrong, and revise your plan before continuing.`, msgs)];
 };

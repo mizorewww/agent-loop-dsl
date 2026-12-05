@@ -75,7 +75,7 @@ Guardedness closes the one hole left by capability isolation: a pure-CPU spin lo
 
 Unlike termination, "this compaction made the context smaller" is a single-step postcondition checkable right after a rewrite finishes. In `src/loop.ts`, only the emergency context-overflow branch requires shrinkage, while normal `remember` calls do not block non-shrinking outputs. Unit tests (`test/contracts.test.ts`) and empirical traces document four concrete counterexamples.
 
-First, `pi` can fail to shrink when the newest turn exceeds `keepRecent` (observed `12.5k` to `11.7k`, and able to grow). Second, at small windows `claude-code` re-reading up to 5 files of 20,000 characters each can exceed input size. Third, compactions staying near the trigger cause near-every-turn re-compaction ("thrash"), and fourth, uncapped LLM summaries can emit long text.
+First, when the newest turn exceeds `keepRecent`, `pi` removes very little and can even grow the context. One real run went only from `12.5k` to `11.7k`, still close to the trigger. Second, at small windows `claude-code` re-reading up to 5 files of 20,000 characters each can exceed input size. Third, compactions staying near the trigger cause near-every-turn re-compaction ("thrash"), and fourth, uncapped LLM summaries can emit long text.
 
 By Rice's theorem, proving shrinkage statically for an arbitrary `Rewrite` is undecidable, though individual operators have direct bounds. `mask` is monotone non-increasing when the placeholder is shorter than the replaced text, and `truncate` satisfies `|out| <= task + note + target * window`. Likewise, `summarize` and `askInContext` with `maxTokens` satisfy `|out| <= kept + maxTokens + wrapper`.
 

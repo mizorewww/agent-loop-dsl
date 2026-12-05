@@ -374,7 +374,7 @@ function Research(): ReactNode {
     translate({id: 'homepage.research.fixed.tools', message: '工具'}),
     'system prompt',
   ];
-  const varied = ['view', 'remember', translate({id: 'homepage.research.varied.tools', message: 'direct 或 codemode'})];
+  const varied = ['view', 'remember', translate({id: 'homepage.research.varied.trigger', message: 'compaction 触发线'})];
   return (
     <section className={styles.section}>
       <div className={clsx(styles.wrapWide, styles.split)}>

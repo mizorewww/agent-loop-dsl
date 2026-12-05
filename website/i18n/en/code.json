@@ -98,9 +98,6 @@
   "homepage.research.varied": {
     "message": "Varied"
   },
-  "homepage.research.varied.tools": {
-    "message": "direct or codemode"
-  },
   "homepage.role.both": {
     "message": "view + remember"
   },
@@ -130,5 +127,9 @@
   },
   "homepage.tabs.label": {
     "message": "Built-in styles"
+  },
+  "homepage.research.varied.trigger": {
+    "message": "compaction trigger",
+    "description": "Varied item: when compaction fires"
   }
 }

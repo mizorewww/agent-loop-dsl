@@ -4,19 +4,25 @@ title: What this project is
 sidebar_position: 1
 ---
 
-A large language model (LLM) on its own is a text completion function: you send a conversation history, and it returns one reply. To let a model fix a software bug on its own, an outer program checks each reply for a "tool call," which is a structured request to run a shell command or read and edit a file. The outer program executes that command on the machine, appends the output to the conversation, and calls the model again. That repeating cycle of calling the model, running tools, recording results, and checking whether the job is done is called an "agent loop." `agent-loop-dsl` is a small TypeScript library built on [`pi-sdk`](https://github.com/earendil-works/pi) for writing these loops as plain, composable functions.
+A large language model (LLM) on its own is a stateless text completion function. You send it a conversation history, and it returns one reply without running programs or editing files on disk. To let a model fix a software bug by itself, an outer program checks each reply for a "tool call". A tool call is a structured request from the model, such as asking to run a shell command or read a file.
 
-Once a task runs for more than a few dozen steps, the loop hits a hard memory ceiling. Every model call must include the original task description, earlier replies, and earlier tool outputs, and the maximum amount of text a model can accept in one call is its "context window" (measured in "tokens," where one token is roughly three to four characters of English code or terminal output). Searching a repository and running test suites can dump tens of thousands of lines into the history within minutes. Before the conversation outgrows the window, the outer program has to shorten, hide, or drop older messages, a process known as "context compaction."
+The outer program executes that request locally, appends the output to the conversation history, and calls the model again. That repeating cycle of calling the model, running tools, appending outputs, and checking whether the task is done is an "agent loop". [`pi-sdk`](https://github.com/earendil-works/pi) is an open-source TypeScript toolkit that provides model clients and terminal coding tools. `agent-loop-dsl` builds on `pi-sdk` so you can write agent loops as plain, composable functions.
+
+Once a task runs for dozens of steps, the conversation history approaches the model's input limit. Every model call must resend the task prompt, prior replies, and prior tool outputs together. The maximum input length a model accepts in one call is its "context window". Window size is measured in tokens, where one token is roughly three to four characters of English code. Because searching files and running tests produce long logs, the outer program must shorten, hide, or drop older messages, a step called "context compaction".
 
 ## Why whole-product leaderboards mix up variables
 
-Public coding-agent benchmarks such as SWE-bench and [FrontierHarness Eval](https://frontierharness.org) compare finished software products end to end, and practitioners usually call everything wrapped around the model the "harness." When Claude Code, Codex, SWE-agent, and Gemini CLI post different scores on the same benchmark, four things vary at the same time. Each product sends a different system prompt (the standing instructions given to the model), exposes different tool schemas and output truncation rules, runs a different outer control loop, and applies a different context compaction rule when history grows long. Because all four pieces change together, a leaderboard score alone cannot tell you whether an improvement came from prompt wording, tool design, or compaction logic.
+Public coding-agent benchmarks such as SWE-bench and [FrontierHarness Eval](https://frontierharness.org) evaluate finished software products end to end. Engineers call all the control software wrapped around the model the "harness". When Claude Code, Codex, SWE-agent, and Gemini CLI get different scores on the same benchmark, four design choices vary at once.
 
-`agent-loop-dsl` holds the shared substrate constant so loop structure and context compaction are the only things that move. Every style in this repository uses the same `pi-sdk` model client, the same default system prompt, and the same four coding tools: `bash` for running commands, `read` for reading files, `edit` for patching files, and `write` for creating files. With those pieces fixed, the differences between real-world harnesses shrink to a few lines of TypeScript configuration. Researchers can switch styles or shrink the context window under identical conditions and measure what each loop or compaction rule actually changes.
+First, each product sends its own "system prompt", the standing instructions given to the model. Second, each product exposes different tool schemas and output truncation limits. Third, their outer loops plan and stop differently, and fourth, each one compacts long histories with a different rule. When all four choices change together, a score difference cannot tell you whether a gain came from prompt wording or from a compaction rule.
+
+`agent-loop-dsl` holds the shared base constant so loop control flow and context compaction are the only variables that move. Every style shares the same `pi-sdk` model client, the same default system prompt, and the same four coding tools. Those four tools are `bash` for shell commands, `read` for reading files, `edit` for patching files, and `write` for writing files. On that fixed base, researchers can swap styles or shrink the context window to measure what a single loop or compaction rule changes.
 
 ## Two styles side by side
 
-The two files below are the actual `src/styles/swe-agent.ts` and `src/styles/codex.ts` implementations from this repository. Both call `agent(...)` to build a complete coding agent on top of the same model client and four tools, and they differ only in how they manage a growing conversation. `swe-agent` leaves the saved conversation history untouched, and in `view` it hides older tool outputs from the model on each turn so only the five newest outputs appear in full. `codex` leaves `view` alone, and in `remember` it waits until the history passes 90% of the context window before asking the model for a handoff summary that replaces older turns.
+The two files below are the complete `src/styles/swe-agent.ts` and `src/styles/codex.ts` styles from this repository. Both call `agent(...)` to build a coding agent on top of the same model client and four tools. They differ only in how they handle a growing conversation history.
+
+`swe-agent` hides older tool outputs inside `view`, the temporary message list built for the current turn. On each turn the model sees only the five newest tool results in full, while the saved history stays unchanged. `codex` checks history size inside `remember`, the post-turn step that updates saved history. Once the conversation passes 90% of the window, `codex` asks the model for a handoff summary that replaces older turns.
 
 ```ts
 // src/styles/swe-agent.ts
@@ -34,11 +40,13 @@ import { codexCompact } from "../steps/compaction/codex";
 export default agent({ remember: codexCompact({ threshold: 0.9 }) });
 ```
 
-Both files export a value of the same function type, `Program`, so the CLI runner, the offline test suite, and the container benchmark adapter load them the exact same way. Because a compaction rule is an ordinary function from a message array to a new message array, you can combine `swe-agent` view masking with `pi` or `codex` summarization inside one agent. Richer control flows, such as drafting an upfront plan, nudging the model after repeated tool errors, or delegating subtasks to sub-agents, use the same function types without touching the runner. Every external call passes through a single host wrapper that records events, counts fuel, and supports deterministic replay.
+Both files export a function of type `Program`, which takes a task string and a runtime handle and returns the run result. The CLI runner, the offline test suite, and the container benchmark adapter all load `Program` values the same way. Because a compaction step is a plain function over message arrays, you can combine view masking and summarization in one agent. Upfront planning, error-streak reminders, and sub-agent delegation also use the same function types. Every external call goes through one host wrapper that tracks token cost and supports offline replay.
 
 ## Quick start and repository layout
 
-This repository uses [Bun](https://bun.sh) as its TypeScript runtime and package manager, and its command-line runner is called `dslh`. After installing dependencies, you can run the offline test suite right away against a scripted fake environment without any API credentials. To run a real task on a local folder, set `OLLAMA_BASE_URL` and `OLLAMA_API_KEY` in `.env` for an OpenAI-compatible model endpoint, pass a task instruction file, pick a style, and set `--window` to the token budget that compaction triggers should measure against. Each run writes structured call logs, compaction records, and token totals to the directory passed to `--log`.
+This repository uses [Bun](https://bun.sh) as its runtime and package manager, and its CLI entry point is `dslh`. After installing dependencies, you can run the offline test suite right away. The tests run against a scripted fake environment (`fakeIO`) and need no API keys.
+
+To run a real task on a local folder, set `OLLAMA_BASE_URL` and `OLLAMA_API_KEY` in `.env` for an OpenAI-compatible endpoint. Next, pass a task file, target directory, style name, and the `--window` token budget used by compaction triggers. When the run finishes, `--log` holds line-delimited JSON (JSONL) event logs and a summary file.
 
 ```bash
 bun install
@@ -54,7 +62,7 @@ bun --env-file=.env src/cli.ts \
   --log runs/demo
 ```
 
-The codebase splits into small directories by responsibility, so you can read it from the inside out in one sitting. Starting with `src/core/types.ts` and `src/loop.ts` gives you the entire type vocabulary and turn cycle. Those core files fit in under two hundred lines, while each product style and compaction operator lives in its own standalone file.
+The source tree splits into small directories by role, and the core types plus main loop fit in under two hundred lines. Reading `src/core/types.ts` and `src/loop.ts` first gives you the full message flow. Product-specific compaction steps and "code mode" (`codemode`, where the model calls tools from short JavaScript scripts) each live in separate files.
 
 ```text
 src/core/       Core types (World, IO, Ctx, Rewrite, Program) and the guard/tally runtime
@@ -62,11 +70,11 @@ src/loop.ts     The five-role agent loop and its context-overflow recovery branc
 src/agent.ts    agent(spec) builder: coding-agent defaults, step arrays, per-run closures
 src/steps/      Reusable steps: init/ view/ think/ act/ stop/ remember/ compaction/ tools/
 src/styles/     Eight built-in styles (pi, codex, claude-code, gemini-cli, swe-agent, plan-execute, and two codemode variants)
-src/lib/        Message helpers and the shared vocabulary for writing compaction steps
+src/lib/        Message helpers and shared helpers for writing compaction steps
 src/pi.ts       pi-sdk adapter: model resolution, retries, four coding tools, readFile
-src/cli.ts      dslh CLI entry point: flag parsing, JSONL events, session transcripts
-test/           Deterministic offline tests against a scripted fake world (fakeIO)
+src/cli.ts      dslh CLI entry point: flag parsing, JSONL event logs, session records
+test/           Deterministic offline tests against a scripted fake environment (fakeIO)
 harbor/         Local Docker adapter for running FrontierHarness Eval v1.1
 ```
 
-If you are new to agent codebases, start with [Core concepts and the loop](./concepts.md) to see how capabilities, the five roles, and `view` versus `remember` fit together. To compare how real coding harnesses compress history or batch tool calls in JavaScript, read [Built-in styles and compaction](./styles.md) and [Code mode](./codemode.md). When you are ready to modify control flow or write a multi-agent workflow, walk through the runnable examples in [Changing the loop in four levels](./changing-the-loop.md). For formal guarantees and compaction bounds, benchmark execution, and academic context, see [Theory](./theory.md), [Running, logs, and experiments](./running-and-experiments.md), and [Related work](./related-work.md).
+If you are new to agent codebases, start with [Core concepts and the loop](./concepts.md) to learn the external call interface, the five loop roles, and `view` versus `remember`. To compare how built-in styles compact history or run scripted tool calls, read [Built-in styles and compaction](./styles.md) and [Code mode](./codemode.md). When you want to customize control flow, try the runnable examples in [Changing the loop in four levels](./changing-the-loop.md). For static analysis limits, post-compaction size guarantees (compaction contracts), and benchmark runs, see [Theory](./theory.md), [Running, logs, and experiments](./running-and-experiments.md), and [Related work](./related-work.md).

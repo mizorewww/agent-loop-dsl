@@ -23,7 +23,7 @@ const CARDS: CardItem[] = [
     ),
     description: (
       <Translate id="homepage.card.concepts.desc">
-        了解 IO 能力边界、五个循环角色（view、think、act、stop、remember），以及为什么同一个 Rewrite 函数放在不同位置会产生投影或改写两种效果。
+        介绍外部调用接口 IO，以及主循环里的 view、think、act、stop、remember 五个步骤。同时说明临时筛选消息与永久改写历史这两种做法的区别。
       </Translate>
     ),
     to: '/docs/concepts',
@@ -37,7 +37,7 @@ const CARDS: CardItem[] = [
     ),
     description: (
       <Translate id="homepage.card.styles.desc">
-        查看 pi、Codex、Claude Code、Gemini CLI、SWE-agent、plan-execute 以及两种代码模式变体如何在同一套模型与工具底座上管理上下文。
+        对比 pi、Codex、Claude Code、Gemini CLI、SWE-agent 和 plan-execute 等八种内置风格。每种风格都在相同的模型与工具之上采用不同的历史压缩方式。
       </Translate>
     ),
     to: '/docs/styles',
@@ -51,7 +51,7 @@ const CARDS: CardItem[] = [
     ),
     description: (
       <Translate id="homepage.card.custom.desc">
-        从调整单行参数、替换单个角色、引入跨轮次验证状态，一直到直接编写调度子智能体的完整 TypeScript 程序。
+        从调整阈值参数和替换单个步骤开始，逐步加入跨轮次验证状态。你也可以直接编写多阶段 TypeScript 程序来调度子智能体。
       </Translate>
     ),
     to: '/docs/changing-the-loop',
@@ -65,7 +65,7 @@ const CARDS: CardItem[] = [
     ),
     description: (
       <Translate id="homepage.card.theory.desc">
-        说明为什么静态终止判定不可行、如何用宿主侧守卫与可受控性代替死板步数上限，以及如何通过 bounded 组合子保证压缩后的窗口上界。
+        解释为什么仅靠静态分析无法证明智能体循环一定会停机。同时介绍宿主侧运行时预算，以及用来限制压缩后上下文长度的 bounded 函数。
       </Translate>
     ),
     to: '/docs/theory',
@@ -80,7 +80,7 @@ export default function Home(): ReactNode {
       title={siteConfig.title}
       description={translate({
         id: 'homepage.meta.description',
-        message: '基于 pi-sdk 的小型 TypeScript 库，用可组合程序表达编程智能体循环与上下文压缩',
+        message: '用小型 TypeScript 函数表达、对比与改写编程智能体循环和上下文压缩',
       })}>
       <header className={styles.heroBanner}>
         <div className="container">
@@ -90,7 +90,7 @@ export default function Home(): ReactNode {
             </Heading>
             <p className={styles.heroSubtitle}>
               <Translate id="homepage.hero.subtitle">
-                agent-loop-dsl 是一个建立在 pi-sdk 之上的小型 TypeScript 库。它固定底层的模型调用、系统提示词与四个基础编程工具，让你在统一底座上用普通函数表达、对比和改写智能体的主循环与上下文压缩策略。
+                agent-loop-dsl 是一个小型 TypeScript 库，底层调用开源工具包 pi-sdk 访问语言模型。它把模型请求、默认提示词以及 bash、read、edit、write 四个工具固定下来。你可以在同一套底座上用普通函数编写智能体的主循环和历史压缩规则。
               </Translate>
             </p>
             <pre className={styles.codePreview}>

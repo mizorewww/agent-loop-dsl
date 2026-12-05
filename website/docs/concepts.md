@@ -4,11 +4,13 @@ title: 核心概念与循环结构
 sidebar_position: 2
 ---
 
-一个智能体程序在 `agent-loop-dsl` 里没有隐藏的全局状态，也没有复杂的类继承体系。整个系统围绕三个问题组织代码：程序通过什么接口接触外部世界，单轮循环如何把对话历史交给模型并写回结果，以及如何把零散的小步骤组装成完整的运行风格。理解 `Program`、`IO`、`loop` 和 `Rewrite` 这四个核心类型之后，你就可以直接读懂 `src/` 下的全部源码。仓库顶层的 `src/dsl.ts` 把这组类型与内置步骤统一导出在同一个命名空间下。
+`agent-loop-dsl` 中的智能体没有隐藏的全局变量，也不使用类继承体系。代码围绕三个问题展开：程序如何接触外部世界，单轮循环如何流转消息，以及小步骤如何拼成风格。核心定义只有四项：入口函数 `Program`、外部调用接口 `IO`、主循环 `loop` 和消息重写函数 `Rewrite`。顶层的 `src/dsl.ts` 将这些类型和所有内置步骤统一导出。
 
 ## 程序签名与能力边界（World、IO 与 guard）
 
-在操作系统和安全工程里，“能力”（capability）指一个由宿主显式传入的对象引用：代码拿到了哪些函数引用，就只能做哪些外部操作。在 `src/core/types.ts` 中，一个完整的智能体程序定义为 `Program = (task: string, run: Run) => Promise<Result>`，它接收任务文本和运行上下文 `run`，最终返回留存的消息列表、执行轮数和退出原因。程序自身不直接导入网络库或文件系统模块，它能触碰外部世界的唯一通道是 `run.io`。底层真实环境由 `World` 接口实现（见 `src/pi.ts`），只提供三项外部动作：调用语言模型的 `llm`、执行单个工具调用的 `tool`，以及按路径读取当前文件文本的 `readFile`。
+在系统安全领域，“能力”（capability）指由宿主从外部传入的函数或对象引用。一段代码拿到了哪些函数引用，就只能执行哪些外部动作。在 `src/core/types.ts` 中，完整智能体都写成 `Program` 异步函数。它接收任务字符串 `task` 和运行句柄 `run`，返回最终消息列表、执行轮数和退出原因。
+
+智能体自身不直接导入网络库或文件系统模块，访问外部世界的唯一入口是 `run.io`。`io` 底层封装的是 `src/pi.ts` 实现的 `World` 接口，只包含三项外部操作。`llm` 向语言模型发送请求，`tool` 执行模型发出的工具调用，`readFile` 则供压缩代码按路径直接读取当前磁盘文件。
 
 ```ts
 // 节选自 src/core/types.ts
@@ -23,12 +25,14 @@ export interface World {
 export type Program = (task: string, run: Run) => Promise<Result>;
 ```
 
-在把 `World` 交给智能体程序之前，宿主会先调用 `src/core/run.ts` 里的 `guard(world, options)` 把它包成 `IO` 对象。`guard` 就像大楼入口处的唯一闸机：无论上层循环怎么写，每一次模型请求、工具执行、文件读取和代码模式脚本都必须从这里经过。闸机在每次调用时扣减一点“燃料”（`fuel`，当前默认值为 `3000`，耗尽时抛出 `OutOfFuel` 异常），向外部发出带类型的事件（用于实时日志和 `tally()` 汇总统计），并把请求与返回值写入 `IOLog` 数组。因为评测打分器运行在外部容器框架里，不在 `IO` 接口中暴露，任何智能体程序都无法从代码层面接触或篡改评分逻辑。
+启动智能体前，宿主会调用 `src/core/run.ts` 中的 `guard` 函数，把 `World` 包装成 `IO` 对象。无论上层控制流怎么写，每次模型请求、工具执行、文件读取和脚本调用都必须经过 `guard`。每经过一次调用，`guard` 就扣减 1 点“燃料”（`fuel`，默认上限 `3000`，耗尽时抛出 `OutOfFuel` 异常）。`guard` 还会发出带类型的事件供日志和 `tally()` 汇总统计，并把请求和响应存入 `IOLog` 数组。在容器基准测试中，测试打分脚本运行在 `IO` 接口之外，智能体代码无法读取或修改评分器。
 
-这套设计顺带实现了确定性录制与重放（record and replay）。当你把上一次录制下来的 `IOLog` 传给 `guard` 的 `replay` 参数时，只要当前程序发出的请求与日志里的记录一致（比较时会自动忽略消息上的时间戳字段），`guard` 就会直接返回当年录下的结果，不发起真实网络请求，也不真正执行终端命令。一旦你修改了某个压缩步骤，重放器会在改动首次引发不同请求的那一刻自动切回真实环境继续运行。为了保证重放在跨天运行时触发完全一致的压缩判断，`src/lib/msg.ts` 中的 `stampAfter` 使用单调递增的整数给新插入的消息打时间戳，避免混入系统的当前时钟。
+所有外部调用统一经过 `guard`，也让系统直接支持确定性的录制与重放。传入先前录下的 `IOLog` 后，`guard` 会把每次请求与下一条已完成（`done`）的记录比对（中途异常中断的未完成记录不会匹配）。只要内容一致，它就直接返回已保存的响应，不访问网络也不执行终端命令。比对时会自动忽略消息上的时间戳字段，因此隔天重放也能正常匹配。
+
+一旦你修改了压缩规则并导致某次请求与日志不一致，`guard` 就会从那一步起切回真实 `World` 继续执行。`pi-sdk` 在估算词元数时，会对比消息时间戳与最近一次模型回复的时间戳来选定用量基准。为此，`src/lib/msg.ts` 中的 `stampAfter` 用递增整数给新插入的消息编号，不读取真实系统时钟，从而保持重放时的触发判断一致。
 
 ```ts
-// 使用 guard 录制一次运行，再在离线状态下完整重放
+// 使用 guard 录制一次运行，随后在离线状态下重放
 const recorded: IOLog = [];
 const liveIO = guard(world, { fuel: 3000, record: recorded });
 const firstRun = await myProgram("修复登录空指针异常", { io: liveIO, window: 65_536 });
@@ -39,7 +43,23 @@ const secondRun = await myProgram("修复登录空指针异常", { io: replayIO,
 
 ## 五个角色的主循环（loop.ts）
 
-绝大多数编程智能体的外层逻辑都由 `src/loop.ts` 中的 `loop(roles, messages, ctx)` 驱动。这里把“对话记录”（transcript，类型名 `Messages`，即按时间排列的用户消息、模型回复与工具结果数组）的流转拆成五个职责单一的函数角色：`view`、`think`、`act`、`stop` 和 `remember`。每一轮开始时，`view` 先根据完整历史生成本轮要给模型看的上下文，随后 `think` 把这份上下文发给模型拿到一条回复 `reply`，再由 `act` 执行回复里的工具调用并拿到结果数组 `results`。主循环把 `reply` 和 `results` 追加到 `messages` 末尾后，会先调用 `stop` 判断是否可以交卷。如果任务还没结束，循环最后调用 `remember` 整理 `messages` 并进入下一轮。
+大多数编程智能体都由 `src/loop.ts` 中的 `loop` 函数驱动。这里的“对话记录”（transcript，类型为 `Messages`）是一个按时间排列的数组。它依次存放用户任务、助手回复（含工具调用）以及工具返回结果。每执行一轮（turn），消息都会按顺序经过 `view`、`think`、`act`、`stop` 和 `remember` 五个角色函数。
+
+一轮开始时，`view` 先根据完整历史生成当轮要发给模型的上下文 `context`。接着 `think` 把 `context` 发给模型拿到回复 `reply`，再由 `act` 执行其中的工具调用并产出 `results`。主循环把 `reply` 和 `results` 追加到 `messages` 后，调用 `stop` 检查任务是否完成。如果 `stop` 返回 `false`，循环就调用 `remember` 更新 `messages` 并进入下一轮。
+
+```ts
+// 对话记录 Messages 在一轮循环前后的具体内容示例
+const messagesBeforeTurn = [
+  { role: "user", content: "修复 auth.ts 中的空指针报错", timestamp: 1 },
+];
+
+// 经过 think 与 act 追加后，若下一轮模型回复不再包含 toolCall，stop 即判定完成
+const messagesAfterTurn = [
+  { role: "user", content: "修复 auth.ts 中的空指针报错", timestamp: 1 },
+  { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "bun test" } }], timestamp: 2 },
+  { role: "toolResult", toolCallId: "c1", toolName: "bash", content: [{ type: "text", text: "FAIL auth.test.ts" }], timestamp: 3 },
+];
+```
 
 ```mermaid
 flowchart LR
@@ -55,7 +75,7 @@ flowchart LR
   M2 --> M
 ```
 
-下面是 `src/loop.ts` 的完整源码，没有任何省略。阅读这段代码时可以留意两个细节：第一，当真实模型接口报错提示输入超出了物理上下文窗口（`isContextOverflow`）时，循环会跳过普通网络重试，直接把 `overflow: true` 传给 `remember` 触发一次紧急压缩。如果连续溢出超过两次，或者压缩后词元数根本没有变少，循环就以 `context_overflow` 状态体面退出。第二，`remember` 放在 `stop` 判断之后执行，因此当模型在最后一轮给出最终答复且不再调用工具时，程序直接返回结果，不会在已经做完的任务末尾白白多花一次压缩调用。
+下面是 `src/loop.ts` 的完整源码，其中有两个影响运行行为的细节。底层客户端平时会自动重试临时网络错误，但如果请求超出了模型的物理窗口上限（`isContextOverflow`），主循环会立即传 `overflow: true` 调用 `remember` 压缩。若连续溢出超过两次，或压缩后词元数没有减少，循环就返回 `reason: "context_overflow"` 退出。另外，`remember` 排在 `stop` 之后，因此最后一轮模型给出答复后程序直接返回，不会多跑一次压缩。
 
 ```ts
 // src/loop.ts
@@ -70,7 +90,7 @@ export async function loop(r: Roles, messages: Messages, ctx: Ctx): Promise<Resu
 
     if (isContextOverflow(reply, ctx.io.model.contextWindow)) {
       const compacted = await r.remember(messages, { ...ctx, overflow: true });
-      if (++overflows > 2 || tokens(compacted) >= tokens(messages)) return { messages, turns: turn, reason: "context_overflow" };
+      if (++overflows > 2 || messageTokens(compacted) >= messageTokens(messages)) return { messages, turns: turn, reason: "context_overflow" };
       messages = compacted;
       continue;
     }
@@ -86,33 +106,33 @@ export async function loop(r: Roles, messages: Messages, ctx: Ctx): Promise<Resu
 }
 ```
 
-## Rewrite：放在 view 是投影，放在 remember 是改写
+## Rewrite：放在 view 是临时投影，放在 remember 是永久改写
 
-在五个角色里，`view` 和 `remember`（以及循环启动前的初始化钩子 `init`）共享完全相同的函数类型：`type Rewrite = (msgs: Messages, ctx: Ctx) => Messages | Promise<Messages>`。一个 `Rewrite` 只是接收当前消息数组和上下文 `ctx`，然后返回一个处理后的消息数组。真正决定它是“临时遮挡”还是“永久删除”的，是你在配置智能体时把它放进了哪一个槽位。`ctx.phase` 会标明当前处于 `"init"`、`"view"` 还是 `"remember"` 阶段，供日志与统计区分。
+在各个角色里，`view`、`remember` 和首轮前的初始化步骤 `init` 共用同一个 `Rewrite` 函数类型。一个 `Rewrite` 接收当前消息数组 `msgs` 和上下文 `ctx`，返回处理后的新消息数组。它是做只对当轮生效的只读“投影”（projection），还是永久覆盖历史，取决于放在哪个槽位。每次调用前，`agent(spec)` 都会把 `ctx.phase` 设为对应阶段名，方便日志区分投影与永久压缩。
 
-这可以用阅读纸质笔记本打个比方。把一个 `Rewrite` 放进 `view`，就像在翻看笔记本时垫上一张镂空遮光片：模型在这一轮只看见遮光片露出来的近期内容，但笔记本原件（`loop` 里的变量 `messages`）一字未改，后续轮次或运行结束后的会话日志依然保有全部原始输出。把同一个 `Rewrite` 放进 `remember`，则相当于用剪刀把旧页面剪掉，贴上一页浓缩摘要：变量 `messages` 本身被返回值覆盖，被删掉的旧消息对后续所有轮次都彻底消失了。
+把 `Rewrite` 放进 `view` 时，返回值只赋给当轮的局部变量 `context`。模型在这一轮只看到过滤后的消息，而主循环里的 `messages` 原数组保持完整，后续轮次与会话日志仍保留全部原文。把同一个 `Rewrite` 放进 `remember` 时，主循环会用返回值覆盖 `messages` 变量。一旦旧消息在 `remember` 中被删掉或替换成摘要，后续所有轮次就再也看不到那些原文了。
 
 ```ts
 import { agent, maskObservations, truncate } from "./dsl";
 
-// 放在 view：每次请求模型时隐藏 5 轮以前的工具输出，但完整对话记录原封不动
+// 放在 view（只读投影）：每次请求模型时隐藏较早的工具输出，但 messages 原数组保持完整
 export const maskedOnly = agent({
   view: maskObservations({ keepLast: 5 }),
 });
 
-// 放在 remember：当历史超过窗口 80% 时，直接从对话记录里裁掉最老的消息，只留约 50%
+// 放在 remember（永久改写）：超过窗口 80% 时，从 messages 中删掉旧消息，只保留约 50%
 export const truncatedHistory = agent({
   remember: truncate({ threshold: 0.8, target: 0.5 }),
 });
 ```
 
-## 用 agent(spec) 从原子步骤组装风格
+## 用 agent(spec) 从小步骤组装风格
 
-如果每次写一个智能体都要手动把五个角色填齐，代码会非常啰嗦，因为大多数编程智能体的思考、行动和停止方式其实一模一样。`src/agent.ts` 提供的 `agent(spec)` 为每个槽位配好了标准默认值：默认系统提示词 `CODING_AGENT` 指示模型使用四个工具独立完成任务并在结束时不发工具调用，而 `tools` 默认采用直接暴露四个工具的 `direct`。在循环角色上，`think` 默认是用当前视图请求模型的 `llm`，`act` 默认是并行或按序执行工具的 `runTools()`，`stop` 默认是检查回复不含工具调用的 `noToolCalls`。至于负责改写消息的 `init`、`view` 和 `remember`，默认都是原样返回输入消息数组的空操作。
+大多数编程智能体的模型调用、工具执行和停止条件完全一致。为了省去重复的模板代码，`src/agent.ts` 中的 `agent(spec)` 为每个槽位提供了默认实现。它默认启用 `CODING_AGENT` 系统提示词，并以 `direct` 模式直接声明四个工具。在循环角色上，`think`、`act`、`stop` 分别默认为 `llm`、`runTools()` 和 `noToolCalls`，而 `init`、`view`、`remember` 默认原样返回输入消息。
 
-有了这组默认值，代码库把具体组件分成了两层：`steps`（步骤，位于 `src/steps/`）和 `styles`（风格，位于 `src/styles/`）。一个“步骤”是完成单一小任务的构建块，比如遮盖旧输出的 `maskObservations`、连续出错三次后追加提醒的 `reflectOnErrors`，或者用模型生成交接摘要的 `codexCompact`。`init`、`view` 和 `remember` 都支持传入 `Rewrite` 数组，`agent(spec)` 会按从左到右的顺序把上一个函数的输出传给下一个函数。而一种“风格”就是挑几个现成步骤填进 `agent(spec)` 导出的 `Program`，通常只有寥寥数行。
+有了这组默认项，代码库把具体逻辑拆成 `src/steps/`（步骤）和 `src/styles/`（风格）两层。每个步骤只做一件事，例如遮盖旧工具输出的 `maskObservations`、在窗口快满时生成摘要的 `piCompact`，或连续三次工具报错后追加提醒的 `reflectOnErrors`。`init`、`view` 和 `remember` 都可以传入函数数组，按从左到右的顺序把上一步的输出传给下一步。一种风格就是挑几个步骤传给 `agent(spec)` 构造出的 `Program`。
 
-当某种风格需要在同一次运行的不同角色之间共享可变状态时，`agent` 还接受一个返回配置对象的工厂函数 `agent(() => spec)`。每次执行任务时，`agent` 都会重新调用这个工厂函数，从而在闭包里创建一份干净的私有变量，多次并发或连续运行之间绝不会互相污染。下面的 `src/styles/plan-execute.ts` 就用局部变量 `current` 在 `init`（先生成编号计划）和 `view`（每轮把计划钉在视图最顶部）之间传递文本，同时在 `view` 和 `remember` 里各串联了两个步骤。
+如果多个步骤需要在同一次运行期间共享可变状态，可以改传工厂函数 `agent(() => spec)`。每次开始新任务时，运行器都会重新调用该工厂，在闭包里创建独立的局部变量。这样即使并发运行多个任务，状态也不会互相干扰。在下面的 `src/styles/plan-execute.ts` 中，变量 `current` 保存 `init` 生成的计划供每轮 `view` 置顶显示，而 `remember` 则串联运行 `piCompact()` 和 `reflectOnErrors(3)`。
 
 ```ts
 // src/styles/plan-execute.ts

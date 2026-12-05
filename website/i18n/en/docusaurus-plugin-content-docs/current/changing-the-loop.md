@@ -4,13 +4,13 @@ title: Changing the loop in four levels
 sidebar_position: 5
 ---
 
-Many agent frameworks hard-code a single outer loop inside an engine class and expose only a handful of boolean flags in a config file. If you want to sample two candidate replies per turn or force a test run before exiting, you end up forking the framework. Because steps, roles, and whole agents in `agent-loop-dsl` are ordinary typed TypeScript functions, you choose how deep your change goes. Every example here uses the public exports of `src/dsl.ts`, passes `tsc --noEmit`, and runs directly through `dslh --program`.
+Many agent frameworks lock a single outer loop inside an engine class and expose only a few boolean flags. If you want to sample two candidate replies per turn or require a test run before exiting, you have to copy and edit framework internals. In `agent-loop-dsl`, steps, roles, and full agents are plain typed TypeScript functions, so you pick how deep your change goes. Every example here uses public exports from `src/dsl.ts`, passes `tsc --noEmit`, and runs via `dslh --program`.
 
 ## Level 1: tune parameters and combine steps
 
-The lightest change requires no custom control flow at all: you adjust the numeric thresholds of built-in steps or combine steps from different harnesses inside `agent({...})`. Since `init`, `view`, and `remember` accept either one `Rewrite` or an array of them, a single agent can mask older tool outputs in `view` while also running window-triggered summarization in `remember`. All eight built-in styles live at this level, each stating in a few lines where it differs from the default coding agent.
+The smallest change writes no control-flow code: you adjust numeric thresholds on built-in steps or combine steps inside `agent({...})`. The `init`, `view`, and `remember` slots each accept one function or an array of functions. A single agent can therefore mask older tool outputs in `view` and summarize history in `remember`. All eight built-in styles sit at this level, stating only the few lines where they differ from the defaults.
 
-When you want to test a new compaction heuristic, you can write a ten-line step with `defineCompaction` and drop it straight into `agent({...})`. The snippet below configures tighter parameters on `maskObservations` and `piCompact`, then defines a custom `dropOldNote` compaction step that fires past 75% of the window and chains before `piCompact()`. Chained steps execute left to right, so `piCompact()` receives whatever messages remain after `dropOldNote` runs.
+When you want to try a new compaction rule, you can write a short step with `defineCompaction` and pass it into the config. The snippet below sets tighter thresholds on `maskObservations` and `piCompact` first. Next, it defines `dropOldNote` to trim older middle turns once history passes 75% of the window. Arrays run left to right, so `piCompact()` receives the output returned by `dropOldNote`.
 
 ```ts
 import { agent, defineCompaction, maskObservations, pastWindow, piCompact } from "./dsl";
@@ -21,7 +21,7 @@ export const concisePi = agent({
   remember: piCompact({ reserve: 8_000, keepRecent: 12_000 }),
 });
 
-// Define a custom compaction step and chain it before piCompact
+// Define a custom compaction step and run it before piCompact
 const dropOldNote = defineCompaction({
   name: "keep-recent-half",
   ...pastWindow(0.75),
@@ -33,9 +33,9 @@ export const chainedAgent = agent({ remember: [dropOldNote, piCompact()] });
 
 ## Level 2: replace one role function
 
-When you want to change how the agent calls the model or executes tools without rewriting the rest of the cycle, you supply a custom function for one of the five roles. Each role has a one-line type signature; for instance, `Think = (context: Messages, ctx: Ctx) => Promise<AssistantMessage>` takes the turn's context view and returns one assistant reply. As long as your function matches that signature, overflow recovery, transcript updates, event logging, and replay keep working unchanged.
+If you only want to change how the agent calls the model or runs tools, you can replace one of the five role functions. Each role has a concise type signature, such as `Think` taking the turn's `context` view and returning an assistant reply. As long as your function matches that type, overflow recovery, transcript updates, event tallying, and replay work unchanged.
 
-The `careful` agent below replaces the default `think: llm` with a two-sample `bestOfTwo` function. On every turn, it calls `llm` twice on the same context to produce candidates `a` and `b`, then uses a simple toy rule to pick whichever reply issued at least as many tool calls. In a real experiment you could swap that rule for a judge prompt or a syntax check, and every extra `llm` call automatically counts against fuel and token totals.
+The `careful` agent below replaces `think: llm` with a two-sample `bestOfTwo` function. On each turn, it calls `llm` twice on the same context to produce candidates `a` and `b`. It then uses a simple heuristic to pick whichever reply issued at least as many tool calls. In a full experiment you can replace that heuristic with a scoring prompt or syntax check, and extra calls count toward fuel and cost automatically.
 
 ```ts
 import { agent, llm, piCompact, toolCalls, type Think } from "./dsl";
@@ -52,11 +52,11 @@ export const careful = agent({
 });
 ```
 
-## Level 3: change control flow across turns inside a role
+## Level 3: use state across turns to change control flow
 
-Some loop modifications depend on state carried across turns. Coding agents often edit a file and immediately declare the task finished without re-running the test suite to verify the fix. Catching that premature exit requires remembering whether verification has already happened in this run, intercepting the first attempt to stop, and pushing a follow-up prompt into the conversation so the loop takes another turn.
+Some modifications keep state across turns to decide when the loop continues or stops. Coding agents often edit a file and declare the task done right away without re-running the test suite. To catch that early exit, a role can record whether verification has run yet and append a follow-up prompt on the first stop attempt.
 
-`verifyBeforeDone` below passes a factory function `agent(() => { ... })` so each task invocation gets a fresh `verified` boolean in its closure. Inside `stop`, any reply that still contains tool calls returns `false` as usual; the first time the model replies with zero tool calls, `stop` flips `verified = true`, pushes a user prompt onto `t.messages` asking the agent to run the tests once more, and returns `false` to keep the loop going. Only when the model finishes that verification pass and replies with zero tool calls a second time does `stop` return `true`.
+`verifyBeforeDone` below passes a factory `agent(() => { ... })` so each run gets its own `verified` boolean in a fresh closure. Inside `stop`, any reply with tool calls returns `false` as usual. On the first reply with no tool calls, `stop` sets `verified = true`, pushes a prompt onto `t.messages` asking for a test run, and returns `false`. Once the model finishes that check and replies without tool calls a second time, `stop` returns `true`.
 
 ```ts
 import { agent, piCompact, toolCalls, user } from "./dsl";
@@ -78,11 +78,11 @@ export const verifyBeforeDone = agent(() => {
 });
 ```
 
-## Level 4: write a standalone Program without agent()
+## Level 4: write a standalone multi-stage Program without agent()
 
-If the architecture you want to test does not fit a single loop at all (for example, drafting a multi-step plan, handing each step to an isolated sub-agent, folding only each sub-agent's conclusion back into notes, and running a final check), you can skip `agent(...)` altogether and write a `Program = (task, run) => Promise<Result>` directly. `agent(...)` itself is only a convenience builder returning a `Program`, so a hand-written `Program` works identically with `dslh`, `guard`, and Harbor. At this level, built-in styles like `styles.pi` and the `loop()` function itself are ordinary async functions you can call in sequence or inside a `for` loop.
+Some workflows do not fit a single loop, such as drafting a plan, delegating each step to an isolated sub-agent, folding short conclusions, and verifying at the end. For those cases, skip `agent(...)` and write an async `Program` function directly. `agent(...)` is just a helper returning a `Program`, so hand-written `Program` functions load the exact same way in `dslh`, `guard`, and Harbor. Built-in styles like `styles.pi` and `loop()` are plain functions that you can call in sequence or inside a loop.
 
-`planAndDelegate` below puts all of those pieces together. It first calls `askInContext` with tools off to get at most three numbered steps, then loops over those steps and invokes `styles.pi` as a sub-agent, passing the outer `run` handle straight through. Because the sub-agents share `run.io` with the parent program, every sub-agent call draws from the same fuel budget and appends to the same `IOLog` for deterministic replay. After each sub-agent returns, its long intermediate tool trace is discarded and only its final assistant reply is condensed into `notes`, before one direct `loop(...)` call verifies the repository and wraps up.
+In `planAndDelegate` below, the program first calls `askInContext` with tools off to draft up to three numbered steps. Next, it iterates through those steps and calls `styles.pi` as a sub-agent using the outer `run` handle. Because every sub-agent shares `run.io` with the parent, all calls share the same fuel limit and the same `IOLog` for offline replay. After each sub-agent returns, the parent drops its intermediate tool trace, records only its final reply in `notes`, and runs `loop(...)` once to verify.
 
 ```ts
 import {
@@ -126,10 +126,10 @@ export const planAndDelegate: Program = async (task, run) => {
 
 ## Loading custom files with dslh --program
 
-You can run any custom TypeScript file directly via `dslh --program <file.ts>` without registering it in `src/styles/`. Two export shapes are supported: when running from source with `bun src/cli.ts`, your file can `export default` a `Program` with normal imports; when running with a standalone compiled binary (`dist/dslh`) on a machine or container where the repository source tree is absent, your file can export `export const program = (dsl) => ...` instead. The CLI passes the entire `src/dsl.ts` namespace as `dsl`, so the external file needs zero runtime imports.
+Once you write a custom `.ts` file, pass it to `dslh --program <file.ts>` without editing `src/styles/`. When running from source with `bun src/cli.ts`, the file can `export default` a `Program` with ordinary imports. When running with a compiled binary (`dist/dslh`) inside a container that has no source checkout, export `export const program = (dsl) => ...` instead. The CLI passes the full `src/dsl.ts` namespace as `dsl` so no runtime module resolution is needed. The example below also uses `d.bounded(...)` to cap post-compaction context at 70% of the window (explained on [Theory](./theory.md)).
 
 ```ts
-// my-agent.ts: zero runtime imports, loadable by a compiled dslh binary
+// my-agent.ts: uses no runtime module imports, loadable by a compiled dslh binary
 import type * as DSL from "./src/dsl";
 
 export const program = (d: typeof DSL) =>
@@ -150,6 +150,6 @@ bun --env-file=.env src/cli.ts \
 
 ## Not implemented yet: runtime self-modification
 
-Every example in the four levels above is written before a run starts, either by a person or by an outer search script. Runtime self-modification, where an agent edits its own `Program` while solving a task, is not implemented yet. Nothing in `World` or `IO` currently lets a running model inspect or replace its own loop or compaction code, and tool calls operate strictly inside the target `--cwd` workspace.
+All four levels above are written before a run starts, either by a person or by an outer search script. Runtime self-modification, where an agent edits its own `Program` while solving a task, is not implemented yet. Nothing in `World` or `IO` lets a running model inspect or replace its own loop code, and tool calls act only inside `--cwd`.
 
-In the planned design, self-modification will stay behind the same host capability boundary instead of allowing arbitrary in-process monkey-patching (overwriting live functions in memory while the process is running). The host will expose an explicit capability such as `proposeProgram(source)`, run `tsc` and static checks on the proposed TypeScript source, and return compiler diagnostics as ordinary errors for the agent to fix. Validated programs will swap in only at clean boundaries between tasks or turns, where candidate rewrites can be compared via replay on recorded `IOLog` traces while budgets and graders stay on the host side.
+The planned design avoids in-process monkey-patching (overwriting live functions in memory while the process runs). Instead, the host will expose an explicit capability such as `proposeProgram(source)` that runs `tsc` checks first and returns compiler errors as ordinary error values. Validated programs will swap in at safe boundaries between tasks or turns via an outer `Program`. Candidate rewrites can then be compared by replaying recorded `IOLog` traces while graders and budgets remain on the host side.

@@ -4,18 +4,24 @@ title: 八种内置风格与压缩算子
 sidebar_position: 3
 ---
 
-当对话历史逼近上下文窗口上限时，不同编程智能体产品采取了截然不同的应对思路：有的只遮盖冗长的终端输出，有的在快满时做一次增量摘要，有的在窗口刚过一半时就分两步核验状态快照，还有的在摘要之后重新把硬盘上的最新源码贴回对话。`agent-loop-dsl` 在 `src/styles/` 中内置了八种可运行风格，把这些策略还原在同一套模型与工具底座之上。在逐一查看各风格之前，我们先认识 `src/lib/compaction.ts` 中供所有压缩算子共用的基础词表。
+当对话历史接近上下文窗口上限时，不同编程智能体产品采取了不同的压缩策略。有的产品只遮盖较早的终端输出，有的在窗口快满时生成增量摘要。还有的产品在窗口过半时分两步校验快照，或在摘要后重读磁盘上的源码。`agent-loop-dsl` 在 `src/styles/` 下内置了八种风格，在同一套底座上对比这些做法。
 
-## 压缩算子的公共词表
+## 压缩算子的公共函数库（src/lib/compaction.ts）
 
-在 `src/lib/compaction.ts` 中，所有具名压缩步骤都通过 `defineCompaction({ name, when, trigger, rewrite })` 定义。包装器在每次调用时先用 `when(msgs, ctx)` 判断是否需要触发（若主循环正处于物理溢出恢复状态且阶段为 `remember`，则无条件触发）；一旦 `rewrite` 返回了新消息数组，包装器就会计算压缩前后的词元数，并发出一条 `compaction` 事件供日志记录。它还会顺带检查两项非阻塞契约：如果压缩后词元数没有减少，或者没有降到触发线以下留出 5% 窗口余量，就发出 `compaction-violation` 诊断事件，同时原样返回该风格产生的结果。
+所有具名压缩步骤都由 `src/lib/compaction.ts` 中的 `defineCompaction` 包装生成。平时每次调用时，包装器先用 `when(msgs, ctx)` 判断是否达到触发条件。如果主循环正在 `remember` 阶段恢复上下文溢出，包装器则会跳过 `when` 直接触发。只要内部 `rewrite` 返回了新数组（或中途报错），包装器就会发出一条 `compaction` 事件记录前后词元数。
 
-词元估算与切分边界直接复用了 `pi-sdk` 的底层能力。`tokens(msgs)` 以最近一次真实模型回复里服务端报告的用量（输入加缓存读写）为锚点，结合新增消息的字符长度估算当前总词元数；而 `estimate(msgs)` 只按每条消息自身的文本估算，不依赖历史回复锚点。切分消息历史时不能把模型发出的一条 `toolCall` 和紧随其后的 `toolResult` 硬生生劈成两半，否则下一轮模型接口会因为协议格式不合法直接报错。为此，`splitByTokens(msgs, keepRecentTokens)` 调用 `pi` 的 `findCutPoint`，始终在合法的用户消息或完整助手轮次边界处下刀，返回 `[older, recent]` 两段消息。
+每当压缩被触发（包括未找到切分点或报错而原样返回输入的情况），包装器还会检查两项后置契约。第一项是 `"no-shrink"`：若仅按消息估算的词元数满足 `messageTokens(after) >= messageTokens(before)`，就记录未缩减。此外，`overhead(before)` 表示上一轮服务端用量报告中除消息外的系统提示词与工具定义开销。第二项 `"thrash"` 针对带词元触发线 `trigger` 的算子：若 `messageTokens(after) + overhead(before) >= trigger - 0.05 * window`，就发出抖动违约事件。这两项检查都不修改返回值，让各内置风格保持原生行为并如实留下日志。
 
-当压缩步骤需要让语言模型总结旧对话时，词表提供了两种请求方式：`askInContext` 与 `summarize`。现代模型服务通常带有“提示词缓存”（prompt cache，服务端会缓存前几轮已经算过的消息前缀，命中时延迟更低、计费也便宜得多）。`askInContext` 把总结指令直接追加在原对话末尾，保持原有的系统提示词和工具声明不变，仅通过 `toolChoice: "none"` 禁止模型在总结时调用工具，从而最大化命中提示词缓存；如果原对话已经超出了真实窗口，它会自动退回 `summarize`。`summarize` 则属于带外（out-of-band）调用：它把旧对话序列化成纯文本放进 `<conversation>` 标签，换上独立的摘要系统提示词且不挂任何工具。当调用方通过 `maxTokens` 限制摘要可见长度时，考虑到推理模型在 `thinking: max` 下会把内部思考和可见正文算进同一个输出配额，`summaryOptions` 会为推理模型额外留出 `32,768` 词元的思考余量（`REASONING_HEADROOM`），再在返回后把可见正文精确截断在 `maxTokens` 以内。
+词元统计与切分点计算直接调用 `pi-sdk` 的函数。`tokens(msgs)` 以最近一次有效回复的服务端用量为基准，加上新消息估算值，`messageTokens(msgs)` 则采用相同的 `chars / 3.5` 比例但不参考服务端用量。`estimate(msgs)` 采用 `pi-coding-agent` 的 `chars / 4` 比例累加消息长度，与 `splitByTokens` 和 `keepLastTokens` 使用同一标尺。
+
+切分历史时不能把一条 `toolCall` 和对应的 `toolResult` 拆开，否则模型接口会拒绝下一轮请求。`splitByTokens` 封装了 `pi` 的 `findCutPoint`，始终在合法的用户或助手消息边界切分并返回 `[older, recent]`。插入摘要文本时则使用 `src/lib/msg.ts` 的 `handoffMessage`，生成一条不会被误判为真实用户提问（`role === "user"`）的自定义消息。
+
+需要让模型生成摘要时，函数库提供 `askInContext` 与 `summarize` 两个辅助函数。多数模型服务提供“提示词缓存”（prompt cache）：若新请求与上一轮共享相同前缀，服务端会直接复用缓存以降低延迟和单价。`askInContext` 把摘要指令直接追加在当前对话末尾，保留原系统提示词和工具定义，并用 `toolChoice: "none"` 禁用工具以命中缓存。若对话已发生上下文溢出，它会自动回退到 `summarize`。
+
+`summarize` 发起独立的带外请求，把旧对话放进 `<conversation>` 标签且不挂工具。调用方还可传入 `maxTokens` 限制可见摘要长度。兼容 OpenAI 的接口把推理模型的内部思考与可见文本算进同一个 `max_tokens` 配额。因此当推理模型启用思考时，`summaryOptions` 会额外加上 `32,768` 词元余量（不超过模型上限），返回后再截断可见文本。
 
 ```ts
-// 用公共词表编写一个最小摘要压缩步骤
+// 用公共函数编写一个摘要压缩步骤
 import { defineCompaction, pastWindow, splitByTokens, summarize } from "../lib/compaction";
 import { handoffMessage } from "../lib/msg";
 
@@ -25,7 +31,7 @@ export const halfSummary = defineCompaction({
   async rewrite(msgs, ctx) {
     const [old, recent] = splitByTokens(msgs, 0.3 * ctx.window);
     if (old.length === 0) return msgs;
-    const text = await summarize(old, "用简短要点总结已完成的修改和待办事项。", ctx, { maxTokens: 2000 });
+    const text = await summarize(old, "用简短要点列出已完成的修改和剩余事项。", ctx, { maxTokens: 2000 });
     return [handoffMessage("summary", text, msgs), ...recent];
   },
 });
@@ -33,9 +39,9 @@ export const halfSummary = defineCompaction({
 
 ## pi：保留近期上下文的增量摘要
 
-`pi` 风格（`src/styles/pi.ts` 与 `src/steps/compaction/pi.ts`）直接接入了 `@earendil-works/pi-coding-agent` 原生的 `shouldCompact` 与 `compact()` 实现，并通过 `summarizerStream(ctx)` 把它内部发出的摘要请求重定向到 `ctx.io.llm`，使其同样受燃料统计和录制重放管辖。在默认大窗口下，它预留 `reserve = 16,384` 词元的输出空间，并在压缩时保留最近约 `keepRecent = 20,000` 词元的原始对话。如果实验传入的窗口较小，`reserve` 会按 `min(16384, window / 4)` 缩小，`keepRecent` 则按 `min(20000, (window - reserve) / 2)` 同步缩放。
+`pi` 风格实现在 `src/styles/pi.ts` 与 `src/steps/compaction/pi.ts` 中。它直接调用 `pi-coding-agent` 原生的 `shouldCompact` 与 `compact()` 函数。内部摘要请求通过 `summarizerStream(ctx)` 转发到 `ctx.io.llm`，同样计入燃料与重放日志。在大窗口下它默认预留 `reserve = 16,384` 词元并保留约 `keepRecent = 20,000` 词元原文，在小窗口下则按比例自动缩小两者。
 
-当 `tokens(msgs) > window - reserve` 时，`piCompact` 在保留区边界寻找合法切点，把更早的消息交给 `compact()` 生成结构化摘要，并以 `role: "compactionSummary"` 放在新历史开头。如果切点恰好落在一个超长单轮的中间（`isSplitTurn`），它会把该轮前半段单独做一份前缀摘要再合并；如果历史开头已经有上一轮留下的 `compactionSummary`，新摘要会在旧摘要基础上做增量更新，避免反复丢失早期背景。为了防止压缩后丢失文件脉络，它还会扫描被压缩消息中 `read`、`edit`、`write` 调用过的文件路径（含代码模式脚本里的字面量路径），把 `<read-files>` 和 `<modified-files>` 列表一路继承下去。
+当 `tokens(msgs) > window - reserve` 时，`piCompact` 在保留区边界切分，把旧消息总结成 `compactionSummary` 放在开头。若切分点落在超长单轮内部（`isSplitTurn`），它会先单独总结该轮前半段再合并。若开头已有上一轮的 `compactionSummary`，新摘要会在旧摘要上做增量更新。同时它还会扫描旧消息与脚本中的字面量文件路径，把 `<read-files>` 和 `<modified-files>` 清单延续下去。
 
 ```ts
 // src/styles/pi.ts
@@ -45,11 +51,11 @@ import { piCompact } from "../steps/compaction/pi";
 export default agent({ remember: piCompact() });
 ```
 
-## codex：90% 阈值下的上下文内交接单
+## codex：90% 阈值下的上下文内交接摘要
 
-`codex` 风格（`src/styles/codex.ts` 与 `src/steps/compaction/codex.ts`）复现了 OpenAI Codex CLI 的检查点交接策略。它的触发线设得比较晚，默认在上下文超过窗口 90%（`threshold = 0.9`）时才执行压缩。触发后，它调用 `askInContext` 在原对话末尾附上 Codex 的检查点提示词，请模型为“即将接手同一任务的另一个语言模型”写一份包含当前进展、关键决策、约束条件与下一步计划的交接摘要。
+`codex` 风格位于 `src/styles/codex.ts` 与 `src/steps/compaction/codex.ts`，还原了 OpenAI Codex CLI 的检查点压缩。它的触发时机较晚，默认等 `tokens(msgs)` 超过窗口的 90%（`threshold = 0.9`）才启动。触发后，它用 `askInContext` 发送检查点提示词，请模型写一份包含当前进展、决策、约束与下一步计划的交接摘要。
 
-生成摘要之后，`codexCompact` 会丢弃全部助手回复与工具调用对，只从历史里筛出真实的用户消息（`m.role === "user"`，跳过系统后期插入的自定义消息），并在 `userBudget = 20,000` 词元预算内保留最近的用户指令。最终写回的新历史只包含这些真实用户消息，外加一条带固定引导前缀的 `codex-summary` 交接消息。这种做法压缩率很高，每次压缩后对话几乎回到全新起步的干净状态，代价是近期工具输出里的精确行号如果没被写进摘要就需要重新读取。
+拿到摘要后，`codexCompact` 会删掉历史里所有的助手回复与工具调用结果。它只筛出真实用户消息（`m.role === "user"`），在 `20,000` 词元预算内保留最近的用户输入，并在末尾附上带引导前缀的 `codex-summary` 消息。这种做法一次能腾出大量窗口空间。如果近期工具输出里的具体行号没有写进摘要，模型在后续轮次重新读取文件即可。
 
 ```ts
 // src/steps/compaction/codex.ts 核心逻辑
@@ -67,9 +73,9 @@ export const codexCompact = ({ threshold = 0.9, userBudget = 20_000, maxTokens =
 
 ## claude-code：九段式摘要加最近文件重读
 
-`claude-code` 风格（`src/styles/claude-code.ts` 与 `src/steps/compaction/claude-code.ts`）在词元数超过 `window - min(33_000, window / 4)` 时触发压缩。它同样使用 `askInContext` 请求模型，提示词要求模型先在 `<analysis>` 标签里梳理过程，再在 `<summary>` 标签里按九个固定小节写出总结（覆盖用户意图、涉及文件与代码片段、报错修复经过以及待办步骤）。代码随后提取 `<summary>` 标签内部的正文，剥离供模型打草稿的 `<analysis>` 部分，减少无谓的上下文占用。
+`claude-code` 风格位于 `src/styles/claude-code.ts` 与 `src/steps/compaction/claude-code.ts`。它在词元数超过 `window - min(33_000, window / 4)` 时触发压缩。步骤通过 `askInContext` 发送精简版 `/compact` 提示词，让模型先在 `<analysis>` 中分析，再按九个小节写出 `<summary>`。代码随后只提取 `<summary>` 正文，丢弃 `<analysis>` 草稿以节省窗口空间。
 
-与其他摘要风格相比，`claude-code` 多做了一件专门针对编程任务的补偿动作：重读文件。模型在写摘要时很容易把几十行代码细节概括成一句话，导致压缩后下一轮编辑文件时行号或上下文对不上。为此，`claudeCodeCompact` 会倒序找出压缩前最近通过文件工具触碰过的最多 `maxFiles = 5` 个不重复文件路径，通过宿主能力 `ctx.io.readFile` 直接从当前磁盘读取它们的最新内容（每个文件最多截取 `fileChars = 20,000` 个字符），附在摘要后面一并交给下一轮模型。这也正是 `World` 接口专门保留 `readFile` 能力的原因。
+写完摘要后，`claude-code` 会主动重读近期访问过的文件。自然语言摘要常把多行代码概括成一句话，容易导致下一轮精确编辑匹配失败。因此 `claudeCodeCompact` 倒序找出最近通过文件工具触碰过的最多 5 个不重复路径。它用 `ctx.io.readFile` 读取各文件最多 20,000 个字符附在摘要后面，这也是 `World` 提供 `readFile` 的原因。
 
 ```ts
 // src/styles/claude-code.ts
@@ -79,11 +85,11 @@ import { claudeCodeCompact } from "../steps/compaction/claude-code";
 export default agent({ remember: claudeCodeCompact({ maxFiles: 5 }) });
 ```
 
-## gemini-cli：过半触发与两步自校验快照
+## gemini-cli：50% 阈值与两步自检快照
 
-`gemini-cli` 风格（`src/styles/gemini-cli.ts` 与 `src/steps/compaction/gemini.ts`）在窗口刚过一半（`threshold = 0.5`）时就早早启动压缩。它用 `estimate(msgs)` 估算单条消息体积，保留最新 30%（`preserve = 0.3`）的原始对话不动，把最老的 70% 压缩成一段结构化的 `<state_snapshot>` XML 快照（内含总目标、生效约束、关键知识、文件轨迹、文件系统状态、近期动作和任务状态七个子标签）。如果被压缩的前缀里已经包含上一轮生成的 `<state_snapshot>`，提示词会要求模型把旧快照里仍然有效的信息合并进新快照。
+`gemini-cli` 风格位于 `src/styles/gemini-cli.ts` 与 `src/steps/compaction/gemini.ts`。它在 `tokens(msgs)` 超过窗口 50%（`threshold = 0.5`）时就会触发压缩。步骤按 `estimate(msgs)` 保留最新 30% 的对话，把最旧的 70% 压成 `<state_snapshot>` XML 快照。快照包含总目标、当前约束、关键知识、文件轨迹和任务状态等七个子标签，若旧消息中已有快照还会要求模型合并有效信息。
 
-为了降低单次摘要漏掉关键约束或文件路径的风险，`geminiCompact` 在正常窗口内采用“起草加自检”两步调用。第一步调用 `ctx.io.llm` 让模型先思考并起草初版快照；第二步把初版回复拼在同一个请求后面继续追问，要求模型严格审视刚才的草稿是否遗漏了技术细节、文件路径或工具结果，并输出最终修正版 `<state_snapshot>`。只有在已经发生上下文溢出的紧急分支下，它才会退回单次带外 `summarize` 调用，确保压缩本身不会再次撑爆窗口。
+为了减少遗漏文件路径或约束条件，`geminiCompact` 默认分两步调用模型。第一步让模型先推理并起草初版 `<state_snapshot>`。第二步把初版回复留在对话中继续追问，要求模型核对遗漏并输出修正后的 `<state_snapshot>`。若压缩前已处于上下文溢出或第一步溢出，则退回单次带外 `summarize`，而第二步溢出时则保留第一步草稿。
 
 ```ts
 // src/styles/gemini-cli.ts
@@ -93,11 +99,11 @@ import { geminiCompact } from "../steps/compaction/gemini";
 export default agent({ remember: geminiCompact({ threshold: 0.5, preserve: 0.3 }) });
 ```
 
-## swe-agent 与 truncate：不调模型的确定性基线
+## swe-agent 与 truncate：不调用模型的确定性基线
 
-前面四种风格每次压缩都要额外调用一到两次语言模型，既消耗时间和费用，又可能因为模型摘要写得含糊而丢失事实。`swe-agent` 风格（`src/styles/swe-agent.ts` 与 `src/steps/compaction/mask-observations.ts`）走了一条完全不依赖模型总结的路线：它把 `maskObservations({ keepLast: 5 })` 放在 `view` 角色里，而把 `remember` 留空。每当历史中的工具返回结果（`role === "toolResult"`）超过五条时，更早的工具输出在本轮视图里都会被替换成一行简短占位符 `Old environment output: (N lines omitted)`，模型自己的推理和工具调用参数则全部保留。这种做法速度极快且完整保留原始底稿，不过由于每推进一轮都会改动早期某条消息的内容，服务端提示词缓存的命中率通常会低于只在接近满窗时才改写一次历史的摘要风格。
+前面四种风格每次压缩都要调用一到两次模型，既有额外开销，也可能因摘要含糊而丢失细节。`swe-agent` 风格（位于 `src/styles/swe-agent.ts`）完全不调用模型做摘要。它只在 `view` 中放入 `maskObservations({ keepLast: 5 })`，并把 `remember` 留空。每当工具结果超过五条，当轮视图就把更早的工具输出替换成单行省略提示，同时保留全部助手推理与工具参数。由于每过一轮被遮盖的位置都会后移并改变提示词前缀，它的缓存命中率通常低于临近满窗才压缩的摘要风格。
 
-除了上述产品风格，`src/steps/compaction/truncate.ts` 还提供了一个同样不调用模型的确定性截断算子 `truncate({ threshold = 0.8, target = 0.5 })`，常用于对照实验。当历史超过窗口 80% 时，它固定保留第一条用户任务消息，插入一行提示说明早期消息已被丢弃，并只留下最近约 50% 窗口大小的消息。由于切分同样走 `splitByTokens`，任何工具调用都不会与它的返回结果断开，截断后的消息序列可以直接发给下一轮模型。
+除产品风格外，`src/steps/compaction/truncate.ts` 还提供了确定性的 `remember` 基线 `truncate({ threshold = 0.8, target = 0.5 })`。它同样不发起任何模型调用。当历史超过窗口 80% 时，它保留首条任务消息和一行截断说明，只留下最近约 50% 窗口的对话。切分同样走 `splitByTokens`，保证工具调用与返回结果始终成对出现。
 
 ```ts
 // src/steps/compaction/mask-observations.ts 核心逻辑
@@ -118,9 +124,9 @@ export const maskObservations = ({ keepLast = 5, keepFirst = 0 } = {}) =>
 
 ## 组合风格与代码模式变体（plan-execute、pi-codemode、swe-agent-codemode）
 
-其余三种内置风格展示了如何把不同维度的步骤自由拼装在一起。`plan-execute`（`src/styles/plan-execute.ts`）同时用到了三个阶段：任务开始前，它通过 `init: plan(...)` 让模型先列出一份不调工具的编号计划。每轮思考前，它通过 `view: [maskObservations({ keepLast: 8 }), showPlan(() => current)]` 遮盖八步以前的工具输出，并把计划固定在上下文开头。每轮结束后，它再通过 `remember: [piCompact(), reflectOnErrors(3)]` 执行 `pi` 增量压缩，并在连续三次工具报错时追加一条要求停下来反思并修正计划的提示。
+其余三种内置风格演示了跨阶段与跨工具模式的组合。`plan-execute`（`src/styles/plan-execute.ts`）在首轮前用 `init: plan(...)` 让模型先写一份编号计划。每轮思考前，`view` 遮盖八步前的工具输出，并通过 `showPlan` 把计划固定在顶部。每轮结束后，`remember` 依次执行 `piCompact()` 和 `reflectOnErrors(3)`，在连续三次工具报错时提示模型暂停并修改计划。
 
-最后两种内置风格 `pi-codemode`（`src/styles/pi-codemode.ts`）与 `swe-agent-codemode`（`src/styles/swe-agent-codemode.ts`）分别保持 `pi` 的历史摘要和 `swe-agent` 的视图遮盖不变，只把工具暴露方式切换为 `tools: codemode({ mode: "only" })`。在这两种风格下，模型统一通过编写沙箱 JavaScript 脚本来调用 `bash`、`read`、`edit` 和 `write` 并自行筛选输出（详见下一页[代码模式](./codemode.md)）。全部八种内置风格都导出为统一的 `Program` 类型，因此可以通过相同的 `--window`、`--tools` 与 `--bounded` 参数在单任务或基准测试中直接互换。
+最后两种风格是 `pi-codemode` 和 `swe-agent-codemode`，分别位于 `src/styles/` 下的同名文件。它们各自保留 `pi` 的增量摘要与 `swe-agent` 的视图遮盖，同时把工具配置改为 `codemode({ mode: "only" })`。在这两种风格下，模型统一编写沙箱 JavaScript 脚本来调用四个基础工具（详见下一页[代码模式](./codemode.md)）。全部八种风格都具有相同的 `Program` 类型，可在命令行与容器评测中直接互换。
 
 ```ts
 // src/styles/pi-codemode.ts 与 src/styles/swe-agent-codemode.ts

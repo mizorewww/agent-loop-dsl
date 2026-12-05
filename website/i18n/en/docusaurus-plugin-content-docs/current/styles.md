@@ -4,18 +4,24 @@ title: Built-in styles and compaction
 sidebar_position: 3
 ---
 
-Real coding harnesses handle context pressure in noticeably different ways: some hide verbose terminal outputs on the fly, some summarize older turns near the window limit, some compress early in two verification passes, and some re-read edited source files from disk right after summarizing. `agent-loop-dsl` includes eight runnable styles under `src/styles/` so you can run and compare these designs on top of the exact same model and tools. Before walking through each style, it helps to see the small helper library in `src/lib/compaction.ts` that all of them share.
+Coding harnesses manage long histories in distinct ways as conversations approach the context window limit. Some hide older terminal outputs per turn, while others summarize history near the window ceiling. Others compress past the halfway mark in two verification passes, or re-read edited files from disk after summarizing. `agent-loop-dsl` ships eight runnable styles in `src/styles/` to compare these designs on the same base.
 
-## The compaction vocabulary (src/lib/compaction.ts)
+## The shared compaction helpers (src/lib/compaction.ts)
 
-Every named compaction operator is built with `defineCompaction({ name, when, trigger, rewrite })`. On each call, the wrapper checks `when(msgs, ctx)` first (bypassing `when` only when the loop is recovering from a real context overflow in `remember`); if `rewrite` returns a new array, the wrapper measures token counts before and after and emits a `compaction` event. It also checks two non-blocking postconditions and emits a `compaction-violation` event if either fails: `"no-shrink"` when the output has at least as many tokens as the input, and `"thrash"` when the output stays above `trigger - 0.05 * window`. Neither check alters the returned messages, so faithful reproductions keep their native edge cases while logging them cleanly.
+Every named compaction step is built with `defineCompaction` in `src/lib/compaction.ts`. On normal turns, the wrapper checks `when(msgs, ctx)` first to decide whether to run. When the main loop is recovering from a context overflow inside `remember`, the wrapper skips `when` and runs immediately. Whenever `rewrite` returns a new array (or throws an error), the wrapper emits a `compaction` event with token counts before and after.
 
-Token counting and history splitting come directly from `pi-sdk`. `tokens(msgs)` estimates total context size by anchoring on the provider-reported token usage of the latest valid assistant reply and adding character-based estimates for newer messages, while `estimate(msgs)` sums per-message estimates alone without anchoring on provider usage. When slicing a conversation into old and recent halves, you cannot cut between an assistant message's `toolCall` and its matching `toolResult`, or the model API will reject the next request as malformed. `splitByTokens(msgs, keepRecentTokens)` wraps `pi`'s `findCutPoint` so cuts always land on a valid user or assistant turn boundary, returning `[older, recent]`.
+Every time a compaction triggers (even when `rewrite` returns `msgs` unchanged), the wrapper also checks two postconditions. The first check is `"no-shrink"`, emitted when message-only token counts satisfy `messageTokens(after) >= messageTokens(before)`. Separately, `overhead(before)` measures the extra system-prompt and tool-schema usage reported by the provider on the latest reply. The second check, `"thrash"`, runs when a token `trigger` is set and emits a violation if `messageTokens(after) + overhead(before) >= trigger - 0.05 * window`. Neither check alters the returned array, so built-in styles keep their native behavior while logging every edge case.
 
-For compactions that call the language model to write a summary, the library provides two helpers: `askInContext` and `summarize`. Most model APIs maintain a "prompt cache" (reusing server-side state when a new request shares the exact token prefix of the previous turn, which lowers latency and input cost). `askInContext` appends the summary prompt to the live conversation with the same system prompt and tool declarations still attached, setting `toolChoice: "none"` so the model writes prose while reusing the cached prefix; if the conversation has already overflowed, it falls back to `summarize`. `summarize` makes an out-of-band call instead, serializing messages into a `<conversation>` text block under a standalone summarizer system prompt with no tools declared. When a caller sets `maxTokens` to cap visible summary length, `summaryOptions` adds `32,768` tokens of `REASONING_HEADROOM` on reasoning models (since OpenAI-compatible endpoints count internal reasoning and visible text against one `max_tokens` budget) and then trims the returned visible text to `maxTokens`.
+Token counting and cut-point search come directly from `pi-sdk`. `tokens(msgs)` anchors on the provider usage of the latest valid assistant reply and adds newer messages, while `messageTokens(msgs)` uses the same `chars / 3.5` scale without usage anchoring. `estimate(msgs)` sums messages on `pi-coding-agent`'s `chars / 4` scale, matching the scale of `splitByTokens` and `keepLastTokens`.
+
+When splitting history, you cannot cut between an assistant `toolCall` and its `toolResult`, or the model API will reject the next call. `splitByTokens` wraps `pi`'s `findCutPoint` so cuts always land on valid user or assistant boundaries and return `[older, recent]`. To insert a summary note, steps call `handoffMessage` in `src/lib/msg.ts`, creating a custom message that does not match `role === "user"` filters.
+
+Steps that ask the model for a summary call either `askInContext` or `summarize`. Most model APIs provide a "prompt cache" that reuses server state when a new request shares the previous turn's prefix, lowering latency and input cost. `askInContext` appends the summary prompt to the live conversation with the same system prompt and tools attached, setting `toolChoice: "none"` to hit the cache. If the conversation has already overflowed, `askInContext` falls back to `summarize`.
+
+`summarize` makes a standalone out-of-band request: it serializes messages into a `<conversation>` block under a dedicated summarizer prompt with no tools. Callers can also pass `maxTokens` to cap visible summary length. On OpenAI-compatible endpoints, reasoning models share one `max_tokens` budget between internal reasoning and visible text. When a reasoning model runs with `thinking` enabled (not `"off"`), `summaryOptions` adds `32,768` tokens of headroom (clamped to `model.maxTokens`) and trims the visible reply to `maxTokens`.
 
 ```ts
-// Writing a compact summary step with the shared vocabulary
+// Writing a summary compaction step with the shared helpers
 import { defineCompaction, pastWindow, splitByTokens, summarize } from "../lib/compaction";
 import { handoffMessage } from "../lib/msg";
 
@@ -25,7 +31,7 @@ export const halfSummary = defineCompaction({
   async rewrite(msgs, ctx) {
     const [old, recent] = splitByTokens(msgs, 0.3 * ctx.window);
     if (old.length === 0) return msgs;
-    const text = await summarize(old, "List completed edits and remaining tasks concisely.", ctx, { maxTokens: 2000 });
+    const text = await summarize(old, "List completed edits and remaining tasks in short bullets.", ctx, { maxTokens: 2000 });
     return [handoffMessage("summary", text, msgs), ...recent];
   },
 });
@@ -33,9 +39,9 @@ export const halfSummary = defineCompaction({
 
 ## pi: incremental summary keeping recent turns
 
-The `pi` style (`src/styles/pi.ts` and `src/steps/compaction/pi.ts`) delegates directly to `@earendil-works/pi-coding-agent`'s native `shouldCompact` and `compact()` functions, routing its internal model stream through `summarizerStream(ctx)` so summary calls pass through `ctx.io.llm` like any other call. At full-size windows it reserves `reserve = 16,384` tokens of headroom and keeps roughly `keepRecent = 20,000` tokens of recent messages verbatim. At smaller experimental windows, `reserve` scales down to `min(16384, window / 4)` and `keepRecent` scales to `min(20000, (window - reserve) / 2)`.
+The `pi` style lives in `src/styles/pi.ts` and `src/steps/compaction/pi.ts`. It calls `pi-coding-agent`'s native `shouldCompact` and `compact()` functions directly. Internal summary requests pass through `summarizerStream(ctx)` into `ctx.io.llm`, so they count toward fuel and replay logs. At large windows it reserves `reserve = 16,384` tokens and keeps roughly `keepRecent = 20,000` tokens of recent turns, scaling both down proportionally at smaller windows.
 
-Whenever `tokens(msgs) > window - reserve`, `piCompact` locates a cut point before the kept suffix, summarizes the older slice into a `compactionSummary` message at index 0, and keeps the recent slice intact. If a single turn is so large that the cut point lands inside it (`isSplitTurn`), `compact()` summarizes the turn prefix separately before merging; if an earlier `compactionSummary` already sits at the head of the history, the new summary updates it incrementally instead of starting over. `piCompact` also scans tool calls in the summarized slice (including literal file paths inside code-mode scripts) and carries `<read-files>` and `<modified-files>` lists forward across compactions.
+When `tokens(msgs) > window - reserve`, `piCompact` cuts before the kept suffix and summarizes older turns into a `compactionSummary` message at index 0. If the cut lands inside an oversized turn (`isSplitTurn`), `compact()` summarizes the turn prefix separately before merging. If an earlier `compactionSummary` sits at index 0, the new summary updates it incrementally. It also scans tool calls and script literals for file paths, carrying `<read-files>` and `<modified-files>` lists forward.
 
 ```ts
 // src/styles/pi.ts
@@ -47,9 +53,9 @@ export default agent({ remember: piCompact() });
 
 ## codex: in-context checkpoint handoff at 90%
 
-The `codex` style (`src/styles/codex.ts` and `src/steps/compaction/codex.ts`) reproduces the checkpoint compaction strategy from the OpenAI Codex CLI. It waits until late in the window, firing only when `tokens(msgs)` crosses 90% of `ctx.window` (`threshold = 0.9`). At that point it calls `askInContext` with Codex's checkpoint prompt, asking the model to write a concise handoff summary (progress, decisions made, constraints, and clear next steps) for another language model that will resume the task.
+The `codex` style in `src/styles/codex.ts` and `src/steps/compaction/codex.ts` reproduces checkpoint compaction from the OpenAI Codex CLI. It triggers late, waiting until `tokens(msgs)` passes 90% of `ctx.window` (`threshold = 0.9`). Once triggered, it calls `askInContext` with Codex's checkpoint prompt, asking for a handoff summary of progress, decisions, constraints, and next steps.
 
-Once the summary comes back, `codexCompact` drops all assistant turns and tool call pairs from the transcript. It filters the history for real user prompts (`m.role === "user"`, excluding synthetic custom messages), keeps the newest ones that fit within `userBudget = 20,000` tokens, and appends a single `codex-summary` message carrying Codex's handoff preamble and the generated summary. That reset frees a large fraction of the window in one shot, though any exact line numbers from recent tool calls that did not make it into the summary have to be read again on later turns.
+After receiving the summary, `codexCompact` drops all assistant replies and tool call pairs from history. It keeps the newest real user prompts (`m.role === "user"`) within a `20,000`-token budget and appends a `codex-summary` message with Codex's handoff preamble. This reset frees most of the context window at once. If exact line numbers from recent tool calls were omitted from the summary, the agent re-reads those files on later turns.
 
 ```ts
 // Core logic from src/steps/compaction/codex.ts
@@ -67,9 +73,9 @@ export const codexCompact = ({ threshold = 0.9, userBudget = 20_000, maxTokens =
 
 ## claude-code: nine-section summary plus re-read files
 
-The `claude-code` style (`src/styles/claude-code.ts` and `src/steps/compaction/claude-code.ts`) triggers when `tokens(msgs) > window - min(33_000, window / 4)`. It calls `askInContext` with a prompt condensed from Claude Code's `/compact` template: the model first reasons inside `<analysis>` tags and then writes a `<summary>` block organized into nine numbered sections covering user intent, touched code snippets, errors fixed, and remaining work. The step extracts only the inner `<summary>` text so the scratch `<analysis>` block does not occupy space in the compacted transcript.
+The `claude-code` style lives in `src/styles/claude-code.ts` and `src/steps/compaction/claude-code.ts`. It triggers when `tokens(msgs)` passes `window - min(33_000, window / 4)`. The step calls `askInContext` with a prompt condensed from Claude Code's `/compact` template, asking for an `<analysis>` draft followed by a nine-section `<summary>`. It extracts only the inner `<summary>` text and discards `<analysis>` to save space.
 
-After building the summary message, `claude-code` adds a step tailored specifically to code editing: it re-reads recently touched files from disk. Summaries routinely paraphrase code into prose, which makes exact string edits fail on the next turn unless the agent reads the file all over again. `claudeCodeCompact` walks backward through prior `read`, `edit`, and `write` calls, collects up to `maxFiles = 5` distinct paths, reads each file's current contents via `ctx.io.readFile` (truncated to `fileChars = 20,000` characters per file), and appends them as `claude-code-file` messages right after the summary. Supporting this step cleanly is why `readFile` exists on `World`.
+After building the summary, `claude-code` re-reads recently touched files from disk. Prose summaries often paraphrase code snippets, causing exact string edits to fail on the next turn unless the file is read again. `claudeCodeCompact` walks backward through prior file tool calls to collect up to 5 distinct paths. It reads each file's current text via `ctx.io.readFile` (capped at 20,000 characters per file) and appends `claude-code-file` messages, which is why `World` includes `readFile`.
 
 ```ts
 // src/styles/claude-code.ts
@@ -79,11 +85,11 @@ import { claudeCodeCompact } from "../steps/compaction/claude-code";
 export default agent({ remember: claudeCodeCompact({ maxFiles: 5 }) });
 ```
 
-## gemini-cli: early trigger and two-pass verified snapshot
+## gemini-cli: 50% trigger and two-pass verified snapshot
 
-The `gemini-cli` style (`src/styles/gemini-cli.ts` and `src/steps/compaction/gemini.ts`) compacts much earlier than the others, firing as soon as `tokens(msgs)` passes 50% of `ctx.window` (`threshold = 0.5`). Using `estimate(msgs)`, it keeps the newest 30% (`preserve = 0.3`) of the conversation intact and folds the oldest 70% into an XML `<state_snapshot>` block containing seven tags (`overall_goal`, `active_constraints`, `key_knowledge`, `artifact_trail`, `file_system_state`, `recent_actions`, and `task_state`). Whenever an older `<state_snapshot>` sits inside the slice being compressed, the prompt instructs the model to carry all still-relevant facts from that snapshot into the updated one.
+The `gemini-cli` style lives in `src/styles/gemini-cli.ts` and `src/steps/compaction/gemini.ts`. It compacts once `tokens(msgs)` crosses 50% of `ctx.window` (`threshold = 0.5`). Using `estimate(msgs)`, it keeps the newest 30% of turns and compresses the oldest 70% into an XML `<state_snapshot>`. The snapshot has seven tags covering goals, constraints, knowledge, file trail, and task state, and merges any earlier `<state_snapshot>` in the compressed slice.
 
-To catch missing file paths or dropped user constraints before discarding the old turns, `geminiCompact` uses two model calls during normal non-overflow compaction. Pass 1 asks `ctx.io.llm` to reason in a scratchpad and draft the `<state_snapshot>`; pass 2 appends that draft reply to the same conversation and asks the model to audit its own draft and output a corrected `<state_snapshot>`. Only when `ctx.overflow` is set does it fall back to a single out-of-band `summarize` call so compaction can still succeed when the prompt is already at the hard limit.
+To catch missing file paths or constraints, `geminiCompact` runs two model calls by default. Pass 1 asks `ctx.io.llm` to reason in a scratchpad and draft a `<state_snapshot>`. Pass 2 appends that draft to the conversation and asks the model to check for omissions and output a revised `<state_snapshot>`. If `ctx.overflow` is set or pass 1 overflows, it falls back to one out-of-band `summarize` call, and if pass 2 overflows, it keeps the pass-1 draft.
 
 ```ts
 // src/styles/gemini-cli.ts
@@ -93,11 +99,11 @@ import { geminiCompact } from "../steps/compaction/gemini";
 export default agent({ remember: geminiCompact({ threshold: 0.5, preserve: 0.3 }) });
 ```
 
-## swe-agent and truncate: deterministic no-LLM baselines
+## swe-agent and truncate: deterministic baselines without LLM summaries
 
-Every summary style above pays one or two extra LLM calls per compaction and risks losing details if the model writes a vague summary. The `swe-agent` style (`src/styles/swe-agent.ts` and `src/steps/compaction/mask-observations.ts`) takes a zero-LLM path instead, placing `maskObservations({ keepLast: 5 })` in `view` and leaving `remember` empty. Once the transcript holds more than five `toolResult` messages, every older tool output in that turn's view is replaced with `Old environment output: (N lines omitted)`, while all assistant reasoning and tool arguments stay visible and the underlying transcript keeps every line. Masking in `view` costs zero summary calls, though shifting which message gets masked on each turn modifies an earlier part of the prompt and can reduce prompt-cache hit rates compared to append-only styles.
+Each summary style above makes one or two extra model calls per compaction and risks losing details when a summary is vague. The `swe-agent` style (`src/styles/swe-agent.ts`) makes no summary calls. It puts `maskObservations({ keepLast: 5 })` in `view` and leaves `remember` empty. Once history contains more than five `toolResult` messages, that turn's view replaces older tool outputs with a one-line placeholder while keeping assistant reasoning and tool arguments intact. Because each new turn shifts which earlier message gets masked and changes the prompt prefix, prompt-cache hit rates are usually lower than in styles that compact near the window limit.
 
-Alongside the product styles, `src/steps/compaction/truncate.ts` provides a deterministic `remember` baseline, `truncate({ threshold = 0.8, target = 0.5 })`, that also makes zero LLM calls. When history passes 80% of the window, it pins the initial user task message, inserts a one-line truncation marker, and keeps roughly 50% of the window. Because it slices through `splitByTokens`, no tool call ever loses its matching result, keeping the shortened transcript valid for the next API call.
+Alongside the product styles, `src/steps/compaction/truncate.ts` provides a deterministic `remember` baseline, `truncate({ threshold = 0.8, target = 0.5 })`. Like `swe-agent`, it makes no model calls. Past 80% of the window, it pins the initial user task message, inserts a one-line marker, and keeps roughly 50% of the window. It slices through `splitByTokens` so every tool call stays paired with its result.
 
 ```ts
 // Core logic from src/steps/compaction/mask-observations.ts
@@ -118,9 +124,9 @@ export const maskObservations = ({ keepLast = 5, keepFirst = 0 } = {}) =>
 
 ## Composed and code-mode styles (plan-execute, pi-codemode, swe-agent-codemode)
 
-The remaining three styles combine orthogonal steps across phases and toolsets. In `plan-execute` (`src/styles/plan-execute.ts`), `init` first asks the model for a numbered plan with tools turned off. On every turn, `view` chains `[maskObservations({ keepLast: 8 }), showPlan(() => current)]` so the plan stays pinned at the top while older tool outputs are masked. After non-final turns, `remember` chains `[piCompact(), reflectOnErrors(3)]` so three tool errors in a row append a prompt telling the agent to pause and revise its plan.
+Three more styles combine steps across phases and tool modes. In `plan-execute` (`src/styles/plan-execute.ts`), `init: plan(...)` asks the model for a numbered plan before turn 1. Before each turn, `view` masks tool outputs older than eight results and pins the plan at the top via `showPlan`. After non-final turns, `remember` runs `piCompact()` and `reflectOnErrors(3)` to prompt a plan revision after three tool errors in a row.
 
-Finally, `pi-codemode` (`src/styles/pi-codemode.ts`) and `swe-agent-codemode` (`src/styles/swe-agent-codemode.ts`) pair `pi`'s incremental summarization and `swe-agent`'s observation masking with `tools: codemode({ mode: "only" })`. In both styles, the model interacts with `bash`, `read`, `edit`, and `write` exclusively by writing JavaScript scripts executed in a sandbox (covered in detail on the next page, [Code mode](./codemode.md)). Every built-in style exports the same `Program` type, so you can swap any of them under identical `--window`, `--tools`, and `--bounded` flags.
+The final two styles are `pi-codemode` and `swe-agent-codemode` under `src/styles/`. They keep `pi` summarization and `swe-agent` view masking respectively, while setting `tools` to `codemode({ mode: "only" })`. In both styles, the model calls the four coding tools by writing sandboxed JavaScript scripts (covered on [Code mode](./codemode.md)). All eight styles export the same `Program` type and swap directly in CLI runs and Harbor benchmarks.
 
 ```ts
 // src/styles/pi-codemode.ts and src/styles/swe-agent-codemode.ts

@@ -1,15 +1,19 @@
-/** The Ollama model and the --thinking level: what reaches the wire (no network: payloads are captured). */
+/** The OpenAI-compatible endpoint model and the --thinking level: what reaches the wire (no network: payloads are captured). */
 import { describe, expect, test } from "bun:test";
 import { clampThinkingLevel, type AssistantMessage, type Models } from "@earendil-works/pi-ai";
-import { baseUrlFrom, piWorld, resolveModel, withThinking } from "../src/pi";
+import { endpointConfig, piWorld, resolveModel, withThinking, type EndpointConfig } from "../src/pi";
 import { user } from "../src/lib/msg";
 
 const DEAD = "http://127.0.0.1:9/v1"; // nothing listens; the request fails after the payload is built
+const cfg = (extra: Partial<EndpointConfig> = {}) => (): EndpointConfig => ({
+  baseUrl: DEAD, contextWindow: 200_000, maxTokens: 64_000, reasoning: true,
+  thinkingLevelMap: { xhigh: "xhigh", max: "max" }, cost: { input: 0.3, cacheRead: 0.006, output: 1.2, cacheWrite: 0 }, ...extra,
+});
 
 /** Build the real openai-completions payload for one request, then let the request fail. */
 async function payloadFor(reasoning: string | undefined, history: unknown[] = []) {
   process.env.OPENAI_API_KEY ??= "test-key";
-  const { models, model } = resolveModel("deepseek-v4.1-flash:1017", { baseUrl: DEAD });
+  const { models, model } = resolveModel("some-model:1", cfg());
   let payload: any;
   await models.completeSimple(model, { messages: [...history, user("hi")] as any }, {
     reasoning: reasoning as any, maxRetries: 0, timeoutMs: 2000,
@@ -18,13 +22,20 @@ async function payloadFor(reasoning: string | undefined, history: unknown[] = []
   return payload;
 }
 
-describe("ollama model", () => {
-  test("is a reasoning model with 131072 output tokens, and max is not clamped", () => {
-    const { model } = resolveModel("deepseek-v4.1-flash:1017", { baseUrl: DEAD });
-    expect(model.reasoning).toBe(true);
-    expect(model.maxTokens).toBe(131_072);
+describe("endpoint model", () => {
+  test("takes its limits, reasoning, level map and prices from the config", () => {
+    const { model } = resolveModel("some-model:1", cfg());
+    expect(model).toMatchObject({ provider: "openai-compatible", api: "openai-completions", baseUrl: DEAD, contextWindow: 200_000, maxTokens: 64_000, reasoning: true });
+    expect(model.cost).toMatchObject({ input: 0.3, cacheRead: 0.006, output: 1.2 });
     expect(clampThinkingLevel(model, "max")).toBe("max");
-    expect(clampThinkingLevel(model, "xhigh")).toBe("xhigh");
+    const plain = resolveModel("m", cfg({ thinkingLevelMap: undefined })).model;
+    expect(clampThinkingLevel(plain, "max")).toBe("high"); // OpenAI's levels by default
+    expect(clampThinkingLevel(resolveModel("m", cfg({ reasoning: false })).model, "max")).toBe("off");
+  });
+
+  test("a pi catalog provider/id resolves without reading the endpoint config", () => {
+    const { model } = resolveModel("anthropic/claude-fable-5", () => { throw new Error("endpoint read"); });
+    expect(model.provider).toBe("anthropic");
   });
 
   test("reasoning max goes out as reasoning_effort: max; no level sends no effort", async () => {
@@ -35,7 +46,7 @@ describe("ollama model", () => {
 
   test("an assistant thinking block in history converts without error", async () => {
     const prior: AssistantMessage = {
-      role: "assistant", api: "openai-completions", provider: "ollama", model: "deepseek-v4.1-flash:1017",
+      role: "assistant", api: "openai-completions", provider: "openai-compatible", model: "some-model:1",
       content: [{ type: "thinking", thinking: "let me think", thinkingSignature: "reasoning" }, { type: "text", text: "ok" }],
       usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
       stopReason: "stop", timestamp: 0,
@@ -49,9 +60,9 @@ describe("ollama model", () => {
 describe("piWorld thinking", () => {
   function capture(thinking?: any) {
     const seen: any[] = [];
-    const { model } = resolveModel("deepseek-v4.1-flash:1017", { baseUrl: DEAD });
+    const { model } = resolveModel("some-model:1", cfg());
     const reply: AssistantMessage = {
-      role: "assistant", api: "openai-completions", provider: "ollama", model: model.id, content: [{ type: "text", text: "x" }],
+      role: "assistant", api: "openai-completions", provider: "openai-compatible", model: model.id, content: [{ type: "text", text: "x" }],
       usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
       stopReason: "stop", timestamp: 0,
     };
@@ -74,33 +85,37 @@ describe("piWorld thinking", () => {
   });
 });
 
-describe("OpenAI-compatible endpoint env vars", () => {
-  test("base URL: --base-url, then OPENAI_BASE_URL, then OLLAMA_BASE_URL, then ollama.com", () => {
-    expect(baseUrlFrom("http://flag/v1", { OPENAI_BASE_URL: "http://o/v1" })).toBe("http://flag/v1");
-    expect(baseUrlFrom(undefined, { OPENAI_BASE_URL: "http://o/v1", OLLAMA_BASE_URL: "http://l/v1" })).toBe("http://o/v1");
-    expect(baseUrlFrom(undefined, { OLLAMA_BASE_URL: "http://l/v1" })).toBe("http://l/v1");
-    expect(baseUrlFrom(undefined, {})).toBe("https://ollama.com/v1");
+describe("endpoint configuration (flags and env)", () => {
+  const env = { OPENAI_BASE_URL: "http://e/v1", DSLH_MODEL_CONTEXT_WINDOW: "100000", DSLH_MODEL_MAX_TOKENS: "8000" };
+
+  test("missing endpoint settings are a clear error naming the flag and env var", () => {
+    expect(() => endpointConfig({}, {})).toThrow("--base-url or OPENAI_BASE_URL, --context-window or DSLH_MODEL_CONTEXT_WINDOW, --max-tokens or DSLH_MODEL_MAX_TOKENS");
+    expect(() => endpointConfig({}, { ...env, OPENAI_BASE_URL: "" })).toThrow("OPENAI_BASE_URL");
   });
 
-  test("API key: OPENAI_API_KEY first, OLLAMA_API_KEY as fallback", async () => {
+  test("env gives the settings, flags override; defaults: reasoning off, OpenAI levels, prices 0", () => {
+    expect(endpointConfig({}, env)).toEqual({ baseUrl: "http://e/v1", contextWindow: 100_000, maxTokens: 8_000, reasoning: false,
+      cost: { input: 0, cacheRead: 0, output: 0, cacheWrite: 0 } });
+    const c = endpointConfig({ "base-url": "http://flag/v1", reasoning: "on", "price-output": "2" },
+      { ...env, DSLH_MODEL_THINKING_LEVELS: "xhigh=xhigh,max=max,minimal=", DSLH_MODEL_PRICE_INPUT: "0.5", DSLH_MODEL_PRICE_CACHED_INPUT: "0.05" });
+    expect(c).toMatchObject({ baseUrl: "http://flag/v1", reasoning: true, thinkingLevelMap: { xhigh: "xhigh", max: "max", minimal: null },
+      cost: { input: 0.5, cacheRead: 0.05, output: 2 } });
+    expect(() => endpointConfig({ reasoning: "maybe" }, env)).toThrow("on or off");
+    expect(() => endpointConfig({}, { ...env, DSLH_MODEL_MAX_TOKENS: "lots" })).toThrow("non-negative number");
+  });
+
+  test("the API key comes from OPENAI_API_KEY", async () => {
     const seen: string[] = [];
     const server = Bun.serve({ port: 0, fetch(req) { seen.push(req.headers.get("authorization") ?? ""); return new Response("no", { status: 400 }); } });
-    const saved = { o: process.env.OPENAI_API_KEY, l: process.env.OLLAMA_API_KEY };
-    const ask = async () => {
-      const { models, model } = resolveModel("m", { baseUrl: `http://127.0.0.1:${server.port}/v1` });
-      await models.completeSimple(model, { messages: [user("hi")] as any }, { maxRetries: 0, timeoutMs: 2000 } as any);
-    };
+    const saved = process.env.OPENAI_API_KEY;
     try {
-      process.env.OPENAI_API_KEY = "openai-key"; process.env.OLLAMA_API_KEY = "ollama-key";
-      await ask();
-      delete process.env.OPENAI_API_KEY;
-      await ask();
+      process.env.OPENAI_API_KEY = "the-key";
+      const { models, model } = resolveModel("m", cfg({ baseUrl: `http://127.0.0.1:${server.port}/v1` }));
+      await models.completeSimple(model, { messages: [user("hi")] as any }, { maxRetries: 0, timeoutMs: 2000 } as any);
     } finally {
-      for (const [k, v] of [["OPENAI_API_KEY", saved.o], ["OLLAMA_API_KEY", saved.l]] as const) {
-        if (v === undefined) delete process.env[k]; else process.env[k] = v;
-      }
+      if (saved === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = saved;
       server.stop(true);
     }
-    expect(seen).toEqual(["Bearer openai-key", "Bearer ollama-key"]);
+    expect(seen).toEqual(["Bearer the-key"]);
   });
 });

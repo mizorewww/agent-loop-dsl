@@ -12,7 +12,7 @@ If you are new to agent loops or context compaction, you can optionally read [Fo
 ## Prerequisites
 
 - [Bun](https://bun.sh) 1.3+ installed on your machine.
-- An API key for Ollama Cloud (OpenAI-compatible endpoint) or any provider in `pi-ai`'s catalog (such as Anthropic, OpenAI, or Google).
+- An API key for any OpenAI-compatible (chat completions) endpoint, or for any provider in `pi-ai`'s catalog (such as Anthropic, OpenAI, or Google).
 
 ## Install and Build
 
@@ -32,11 +32,14 @@ bun run build
 
 ## Configure Your API Key
 
-By default, bare model IDs (such as the default `glm-5.3-flash`) connect to `https://ollama.com/v1` (Ollama Cloud, used in the experiments; any OpenAI-compatible endpoint works) and authenticate with `OPENAI_API_KEY` (the older `OLLAMA_API_KEY` is still read as a fallback). Export your key in the shell, or store it in a local `.env` file:
+`--model` is required. A model ID that is not in `pi-ai`'s built-in catalog (such as `glm-5.3-flash`) is a model on an OpenAI-compatible endpoint. The endpoint URL comes from `OPENAI_BASE_URL`, which is required and has no default. The key comes from `OPENAI_API_KEY`. The endpoint cannot tell `dslh` the model's context window or maximum output tokens, so you must set both. Reasoning, extra thinking levels and prices are optional. The full list is in the [CLI reference](./reference/cli-and-logs) and in `.env.example` at the repository root. Export them in the shell, or copy `.env.example` to `.env` and fill it in:
 
 ```bash
+export OPENAI_BASE_URL="https://api.example.com/v1"
 export OPENAI_API_KEY="your-api-key"
-export OPENAI_BASE_URL="https://ollama.com/v1"
+export DSLH_MODEL_CONTEXT_WINDOW=131072
+export DSLH_MODEL_MAX_TOKENS=32768
+export DSLH_MODEL_REASONING=on
 ```
 
 To use a provider from `pi-ai`'s built-in catalog instead, pass `provider/id` to `--model` and set that provider's standard environment variable (for example, `ANTHROPIC_API_KEY` with `--model anthropic/claude-sonnet-4-5`, or `OPENAI_API_KEY` with `--model openai/gpt-4.1`).
@@ -56,6 +59,7 @@ Run `./dist/dslh` (or `bun src/cli.ts`) with `--style pi`:
 ```bash
 ./dist/dslh \
   --style pi \
+  --model glm-5.3-flash \
   --instruction /tmp/demo-task.md \
   --cwd /tmp/demo-repo \
   --log /tmp/demo-log
@@ -64,7 +68,7 @@ Run `./dist/dslh` (or `bun src/cli.ts`) with `--style pi`:
 `dslh` prints one progress line per event to `stderr`:
 
 ```text
-[dslh] start pi ollama/glm-5.3-flash window=131072 thinking=max
+[dslh] start pi openai-compatible/glm-5.3-flash window=131072 thinking=max
 [dslh] llm in=869 out=33 calls=1 5285ms
 [dslh] tool bash 17ms
 [dslh] llm in=229 out=103 calls=1 1042ms
@@ -88,7 +92,7 @@ Passing `--log /tmp/demo-log` writes three artifacts:
 Inspect `events.jsonl`:
 
 ```json title="/tmp/demo-log/events.jsonl"
-{"t":2,"event":"start","style":"pi","tools":null,"bounded":null,"model":"ollama/glm-5.3-flash","window":131072,"fuel":3000,"thinking":"max","cwd":"/tmp/demo-repo"}
+{"t":2,"event":"start","style":"pi","tools":null,"bounded":null,"model":"openai-compatible/glm-5.3-flash","window":131072,"fuel":3000,"thinking":"max","cwd":"/tmp/demo-repo"}
 {"t":5292,"event":"llm","model":"glm-5.3-flash","ms":5285,"stop":"toolUse","in":869,"out":33,"cacheRead":0,"cacheWrite":0,"cost":0,"calls":1,"replayed":false}
 {"t":5311,"event":"tool","name":"bash","ms":17,"error":false,"replayed":false}
 {"t":6353,"event":"llm","model":"glm-5.3-flash","ms":1042,"stop":"toolUse","in":229,"out":103,"cacheRead":768,"cacheWrite":0,"cost":0,"calls":1,"replayed":false}

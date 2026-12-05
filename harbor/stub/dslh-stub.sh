@@ -1,7 +1,7 @@
 #!/bin/bash
 # STUB -- NOT the real dslh. Stand-in used to test the Harbor adapter before
 # dist/dslh-linux-* exists. Accepts the dslh CLI, logs what it got, probes
-# network reachability of $OLLAMA_BASE_URL, and exits 0 without solving anything.
+# network reachability of $OPENAI_BASE_URL, and exits 0 without solving anything.
 set -u
 style= instruction= model= window= log= cwd=
 while [ $# -gt 0 ]; do
@@ -24,13 +24,13 @@ out="${log:-/tmp/dslh-stub-log}/stub.txt"
   echo "style=$style model=$model window=$window cwd=$cwd pwd=$(pwd) user=$(id -un 2>/dev/null)"
   echo "arch=$(uname -m)"
   echo "instruction_bytes=$(wc -c < "$instruction" 2>/dev/null)"
-  echo "OLLAMA_API_KEY set: $([ -n "${OLLAMA_API_KEY:-}" ] && echo yes || echo no)"
-  echo "OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-<unset>}"
-  host=$(echo "${OLLAMA_BASE_URL:-https://ollama.com}" | sed -E 's#^[a-z]+://##; s#[/:].*##')
+  echo "OPENAI_API_KEY set: $([ -n "${OPENAI_API_KEY:-}" ] && echo yes || echo no)"
+  echo "OPENAI_BASE_URL=${OPENAI_BASE_URL:-<unset>}"
+  host=$(echo "${OPENAI_BASE_URL:-<unset>}" | sed -E 's#^[a-z]+://##; s#[/:].*##')
   if command -v curl >/dev/null 2>&1; then
     code=$(curl -s -o /dev/null -m 15 -w '%{http_code}' \
-      -H "Authorization: Bearer ${OLLAMA_API_KEY:-}" "${OLLAMA_BASE_URL%/}/models")
-    echo "net: curl GET \$OLLAMA_BASE_URL/models -> HTTP $code"
+      -H "Authorization: Bearer ${OPENAI_API_KEY:-}" "${OPENAI_BASE_URL%/}/models")
+    echo "net: curl GET \$OPENAI_BASE_URL/models -> HTTP $code"
   elif command -v python3 >/dev/null 2>&1; then
     python3 - "$host" <<'PY'
 import socket, sys

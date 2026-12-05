@@ -12,7 +12,7 @@ description: 用 dslh 运行第一个编程 agent style，并查看事件与汇�
 ## 环境要求
 
 - 本机已安装 [Bun](https://bun.sh) 1.3+。
-- 一个可用的 API 密钥：可使用 Ollama Cloud（兼容 OpenAI 接口），也可使用 `pi-ai` 内置目录支持的任意厂商（如 Anthropic、OpenAI 或 Google）。
+- 一个可用的 API 密钥：可使用任意兼容 OpenAI 接口（chat completions）的服务，也可使用 `pi-ai` 内置目录支持的任意厂商（如 Anthropic、OpenAI 或 Google）。
 
 ## 安装与构建
 
@@ -32,11 +32,14 @@ bun run build
 
 ## 配置 API 密钥
 
-默认情况下，不带厂商前缀的裸模型 ID（例如默认的 `glm-5.3-flash`）会连接 `https://ollama.com/v1`（实验所用的 Ollama Cloud；任何兼容 OpenAI 接口的服务都可以），并从环境变量 `OPENAI_API_KEY` 读取密钥（旧名 `OLLAMA_API_KEY` 仍作为回退）。在终端导出密钥，或将其写入项目根目录的 `.env` 文件：
+`--model` 必填。不在 `pi-ai` 内置目录中的模型 ID（例如 `glm-5.3-flash`）会被当作兼容 OpenAI 接口上的模型：接口地址取自 `OPENAI_BASE_URL`（必填，无默认值），密钥取自 `OPENAI_API_KEY`。接口本身无法告诉 `dslh` 模型的上下文窗口与最大输出长度，因此这两项也必须配置；是否为推理模型、额外的推理档位与单价可选（完整列表见[命令行参考](./reference/cli-and-logs)与仓库根目录的 `.env.example`）。在终端导出，或复制 `.env.example` 为 `.env` 后填写：
 
 ```bash
+export OPENAI_BASE_URL="https://api.example.com/v1"
 export OPENAI_API_KEY="your-api-key"
-export OPENAI_BASE_URL="https://ollama.com/v1"
+export DSLH_MODEL_CONTEXT_WINDOW=131072
+export DSLH_MODEL_MAX_TOKENS=32768
+export DSLH_MODEL_REASONING=on
 ```
 
 如果要使用 `pi-ai` 内置目录中的其他模型，只需向 `--model` 传入 `provider/id` 并配置对应厂商的标准环境变量（例如设置 `ANTHROPIC_API_KEY` 并传入 `--model anthropic/claude-sonnet-4-5`，或设置 `OPENAI_API_KEY` 并传入 `--model openai/gpt-4.1`）。
@@ -56,6 +59,7 @@ printf 'Fix the bug in math.js so add(2, 3) returns 5. Verify with bun -e.\n' > 
 ```bash
 ./dist/dslh \
   --style pi \
+  --model glm-5.3-flash \
   --instruction /tmp/demo-task.md \
   --cwd /tmp/demo-repo \
   --log /tmp/demo-log
@@ -64,7 +68,7 @@ printf 'Fix the bug in math.js so add(2, 3) returns 5. Verify with bun -e.\n' > 
 `dslh` 会在 `stderr` 中按事件打印实时进度：
 
 ```text
-[dslh] start pi ollama/glm-5.3-flash window=131072 thinking=max
+[dslh] start pi openai-compatible/glm-5.3-flash window=131072 thinking=max
 [dslh] llm in=869 out=33 calls=1 5285ms
 [dslh] tool bash 17ms
 [dslh] llm in=229 out=103 calls=1 1042ms
@@ -88,7 +92,7 @@ printf 'Fix the bug in math.js so add(2, 3) returns 5. Verify with bun -e.\n' > 
 查看 `events.jsonl`：
 
 ```json title="/tmp/demo-log/events.jsonl"
-{"t":2,"event":"start","style":"pi","tools":null,"bounded":null,"model":"ollama/glm-5.3-flash","window":131072,"fuel":3000,"thinking":"max","cwd":"/tmp/demo-repo"}
+{"t":2,"event":"start","style":"pi","tools":null,"bounded":null,"model":"openai-compatible/glm-5.3-flash","window":131072,"fuel":3000,"thinking":"max","cwd":"/tmp/demo-repo"}
 {"t":5292,"event":"llm","model":"glm-5.3-flash","ms":5285,"stop":"toolUse","in":869,"out":33,"cacheRead":0,"cacheWrite":0,"cost":0,"calls":1,"replayed":false}
 {"t":5311,"event":"tool","name":"bash","ms":17,"error":false,"replayed":false}
 {"t":6353,"event":"llm","model":"glm-5.3-flash","ms":1042,"stop":"toolUse","in":229,"out":103,"cacheRead":768,"cacheWrite":0,"cost":0,"calls":1,"replayed":false}

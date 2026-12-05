@@ -14,7 +14,9 @@ Scoring rules:
   with an error that is a model-API transport/5xx/429 failure.
 - When the same (style, window, task) has more scored trials than attempts (re-runs), the latest
   ones are kept; infra trials are dropped whenever a scored trial exists for that slot.
-Cost uses Ollama prices for deepseek-v4.1-flash (USD per 1M tokens): input 0.30, cached input 0.006, output 1.20.
+Cost: with prices (--price-input/--price-cached-input/--price-output, or the DSLH_MODEL_PRICE_* env vars,
+USD per 1M tokens) it is recomputed from each llm event's tokens; without, the cost dslh logged per call
+(from the model's configured prices) is used.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import random
 import re
 import statistics as st
@@ -29,7 +32,7 @@ from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
-PRICE = {"input": 0.30, "cacheRead": 0.006, "output": 1.20}  # USD / 1M tokens
+PRICE: dict | None = None  # USD / 1M tokens: {"input", "cacheRead", "output"}; None = use the logged cost
 STYLES = "pi codex claude-code swe-agent gemini-cli plan-execute pi-codemode swe-agent-codemode".split()
 AGENT_FAIL = {"NonZeroAgentExitCodeError", "AgentTimeoutError", "ContextWindowExceededError",
               "ContextLengthExceededError", "OutputLengthExceededError", "OutputTokenExceededError"}
@@ -62,8 +65,22 @@ def read_events(path: Path) -> list[dict]:
     return out
 
 
-def cost(i: float, c: float, o: float) -> float:
+def cost(e: dict) -> float:
+    """One llm event's cost: from PRICE when set, else what dslh logged."""
+    if PRICE is None:
+        return e.get("cost") or 0.0
+    i, c, o = e.get("in") or 0, e.get("cacheRead") or 0, e.get("out") or 0
     return (i * PRICE["input"] + c * PRICE["cacheRead"] + o * PRICE["output"]) / 1e6
+
+
+def prices(a) -> dict | None:
+    """Prices from the CLI, else the DSLH_MODEL_PRICE_* env vars; None when neither gives any."""
+    keys = {"input": ("price_input", "DSLH_MODEL_PRICE_INPUT"), "cacheRead": ("price_cached_input", "DSLH_MODEL_PRICE_CACHED_INPUT"),
+            "output": ("price_output", "DSLH_MODEL_PRICE_OUTPUT")}
+    got = {k: getattr(a, arg) if getattr(a, arg) is not None else os.environ.get(env) for k, (arg, env) in keys.items()}
+    if all(v in (None, "") for v in got.values()):
+        return None
+    return {k: float(v or 0) for k, v in got.items()}
 
 
 def event_stats(ev: list[dict]) -> dict:
@@ -71,14 +88,14 @@ def event_stats(ev: list[dict]) -> dict:
     (no tool calls, not an error) since the turn's last tool/agent event, right before a remember
     compaction event: summaries run after the turn's tools; file re-reads (claude-code) and retries in
     between do not break the run; view projections and overflowed agent calls take no LLM cost."""
-    s = dict(input=0, cacheRead=0, output=0, llm=0, comp_llm=0, comp_cost=0.0, peak=0,
+    s = dict(input=0, cacheRead=0, output=0, llm=0, comp_llm=0, comp_cost=0.0, cost=0.0, peak=0,
              compactions=0, compactions_failed=0, projections=0, main_llm=0, retries=0)
     pending: list[dict] = []
     for e in ev:
         kind = e.get("event")
         if kind == "llm":
             i, c, o = e.get("in") or 0, e.get("cacheRead") or 0, e.get("out") or 0
-            s["input"] += i; s["cacheRead"] += c; s["output"] += o; s["llm"] += 1
+            s["input"] += i; s["cacheRead"] += c; s["output"] += o; s["llm"] += 1; s["cost"] += cost(e)
             s["peak"] = max(s["peak"], i + c + (e.get("cacheWrite") or 0))
             if (e.get("calls") or 0) == 0 and e.get("stop") != "error":
                 pending.append(e)
@@ -88,7 +105,7 @@ def event_stats(ev: list[dict]) -> dict:
             if e.get("phase") != "view":
                 for p in pending:
                     s["comp_llm"] += 1
-                    s["comp_cost"] += cost(p.get("in") or 0, p.get("cacheRead") or 0, p.get("out") or 0)
+                    s["comp_cost"] += cost(p)
             pending = []
             if e.get("phase") == "view":
                 s["projections"] += 1
@@ -103,7 +120,6 @@ def event_stats(ev: list[dict]) -> dict:
         else:
             pending = []
     s["main_llm"] = s["llm"] - s["comp_llm"]
-    s["cost"] = cost(s["input"], s["cacheRead"], s["output"])
     return s
 
 
@@ -351,7 +367,11 @@ def main():
     ap.add_argument("--attempts", type=int, default=1)
     ap.add_argument("--expected", type=int, default=None, help="total trials planned (cost projection)")
     ap.add_argument("--progress", action="store_true", help="print progress + cost projection only")
+    for p in ("input", "cached-input", "output"):
+        ap.add_argument(f"--price-{p}", type=float, default=None, help=f"USD per 1M {p} tokens (default: DSLH_MODEL_PRICE_*)")
     a = ap.parse_args()
+    global PRICE
+    PRICE = prices(a)
 
     rows = collect([j for j in a.jobs if j.is_dir()])
     sel = select(rows, a.attempts)

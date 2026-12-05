@@ -2,7 +2,8 @@
 
 One job with N agents shares a single concurrency pool, so slow styles don't leave slots idle
 the way sequential per-style jobs (run.sh grid) do. Secrets are not written: the adapter reads
-OPENAI_API_KEY / OPENAI_BASE_URL (or the older OLLAMA_* names) from the env of the `harbor run` process.
+OPENAI_API_KEY, OPENAI_BASE_URL and DSLH_MODEL_* from the env of the `harbor run` process (see .env.example).
+The model and the allowed host default to DSLH_MODEL and OPENAI_BASE_URL's host from that env.
 
     uv run --no-project harbor/job_config.py --job-name pilot-w64k --windows 65536 \
         --tasks 'terminal-bench/fix-git' --concurrency 4 > /tmp/job.json
@@ -12,6 +13,8 @@ OPENAI_API_KEY / OPENAI_BASE_URL (or the older OLLAMA_* names) from the env of t
 
 import argparse
 import json
+import os
+from urllib.parse import urlparse
 
 STYLES = "pi codex claude-code swe-agent gemini-cli plan-execute".split()  # also: swe-agent-bounded pi-codemode swe-agent-codemode
 
@@ -19,7 +22,10 @@ p = argparse.ArgumentParser()
 p.add_argument("--job-name", required=True)
 p.add_argument("--jobs-dir", default="/tmp/research/self-mod-agent-dsl/jobs")
 p.add_argument("--dataset", default="frontier-harness-eval/frontier-harness-eval@v1.1.0")
-p.add_argument("--model", default="deepseek-v4.1-flash:1017")
+# Experiment defaults: the model the pilot runs use, on the endpoint configured in .env (Ollama Cloud).
+p.add_argument("--model", default=os.environ.get("DSLH_MODEL") or "deepseek-v4.1-flash:1017")
+p.add_argument("--allow-host", nargs="*", default=None,
+               help="hosts the agent may reach when a task disallows internet (default: OPENAI_BASE_URL's host)")
 p.add_argument("--styles", nargs="+", default=STYLES)
 p.add_argument("--windows", nargs="+", type=int, default=[65536])
 p.add_argument("--tasks", nargs="*", default=None, help="task name globs (default: all)")
@@ -37,6 +43,8 @@ p.add_argument("--bounded", nargs="*", default=None,
 a = p.parse_args()
 
 name, _, ref = a.dataset.partition("@")
+allowed = a.allow_host if a.allow_host is not None else [
+    h for h in [urlparse(os.environ.get("OPENAI_BASE_URL", "")).hostname] if h]
 agents = []
 for w in a.windows:
     for s in a.styles:
@@ -51,7 +59,7 @@ for w in a.windows:
             agents.append({
                 "name": "dslh_agent:Dslh", "model_name": a.model, "kwargs": kwargs,
                 # batched-eval-parity has allow_internet = false; the agent still needs the model API.
-                "extra_allowed_hosts": ["ollama.com"],
+                "extra_allowed_hosts": allowed,
             })
 
 config = {

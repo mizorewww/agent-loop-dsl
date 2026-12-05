@@ -28,11 +28,19 @@ STYLE=pi WINDOW=65536 harbor/run.sh smoke 'terminal-bench/regex-log'
    bun run build:linux
    ```
 
-3. 在仓库根目录创建 `.env` 配置接口密钥。`harbor/run.sh` 与 `harbor/dslh_agent.py` 只会通过容器执行进程的环境变量传入密钥，绝不会把密钥写入作业配置文件或日志目录：
+3. 复制 `.env.example` 为仓库根目录的 `.env`，配置接口、密钥与模型规格（以下是实验所用的值，接口为 Ollama Cloud；`DSLH_MODEL_*` 的含义见[命令行参考](../reference/cli-and-logs)）。`harbor/run.sh` 与 `harbor/dslh_agent.py` 只会通过容器执行进程的环境变量传入密钥，绝不会把密钥写入作业配置文件或日志目录：
 
    ```ini title=".env"
-   OPENAI_API_KEY=your-api-key
    OPENAI_BASE_URL=https://ollama.com/v1
+   OPENAI_API_KEY=your-api-key
+   DSLH_MODEL=deepseek-v4.1-flash:1017
+   DSLH_MODEL_CONTEXT_WINDOW=1048576
+   DSLH_MODEL_MAX_TOKENS=131072
+   DSLH_MODEL_REASONING=on
+   DSLH_MODEL_THINKING_LEVELS=xhigh=xhigh,max=max
+   DSLH_MODEL_PRICE_INPUT=0.30
+   DSLH_MODEL_PRICE_CACHED_INPUT=0.006
+   DSLH_MODEL_PRICE_OUTPUT=1.20
    ```
 
 ## 用 `harbor/run.sh` 跑单题验证与网格评测
@@ -60,7 +68,7 @@ STYLES="pi codex" WINDOWS="65536 131072" N_TASKS=5 ATTEMPTS=1 CONCURRENCY=4 harb
 
 | 变量名 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `MODEL` | `glm-5.3-flash` | 传给 `dslh --model` 的模型标识。 |
+| `MODEL` | `$DSLH_MODEL` | 传给 `dslh --model` 的模型标识。 |
 | `STYLE` / `STYLES` | `pi codex claude-code swe-agent gemini-cli plan-execute` | 单个 style（用于 `smoke`、`tasks`）或空格分隔列表（用于 `grid`）；同样支持 `swe-agent-bounded`、`pi-codemode`、`swe-agent-codemode`。 |
 | `WINDOW` / `WINDOWS` | `131072` / `131072 65536 1048576` | 单个窗口大小或 `grid` 使用的窗口列表。 |
 | `FUEL` | `dslh` 默认值（`3000`） | 可选覆盖 `--fuel`。 |
@@ -79,7 +87,7 @@ STYLES="pi codex" WINDOWS="65536 131072" N_TASKS=5 ATTEMPTS=1 CONCURRENCY=4 harb
 ```bash
 uv run --no-project harbor/job_config.py \
   --job-name exp-w64k \
-  --model deepseek-v4.1-flash:1017 \
+  --model "$DSLH_MODEL" \
   --styles pi codex claude-code swe-agent gemini-cli plan-execute \
   --windows 65536 \
   --bounded none 0.6 \
@@ -90,7 +98,7 @@ set -a; source .env; set +a
 PYTHONPATH=harbor harbor run -c /tmp/exp-w64k.json -y
 ```
 
-`job_config.py` 会自动配置 `"extra_allowed_hosts": ["ollama.com"]`（确保 `batched-eval-parity` 这类禁用公网的题目仍能访问模型接口），并默认将评分器超时倍率 `verifier_timeout_multiplier` 设为 `3.0`。
+`job_config.py` 会把 `OPENAI_BASE_URL` 的主机名写入 `"extra_allowed_hosts"`（可用 `--allow-host` 覆盖；实验中为 `ollama.com`；确保 `batched-eval-parity` 这类禁用公网的题目仍能访问模型接口），并默认将评分器超时倍率 `verifier_timeout_multiplier` 设为 `3.0`。
 
 ## 用 `analysis/summarize.py` 汇总结果表
 

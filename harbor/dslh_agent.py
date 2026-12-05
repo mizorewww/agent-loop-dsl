@@ -8,7 +8,8 @@ run: writes the task instruction to a file and runs
 
     dslh --style S --instruction F --model M --window N --log /logs/agent/dslh --cwd $PWD
 
-with OPENAI_API_KEY / OPENAI_BASE_URL (or the older OLLAMA_API_KEY / OLLAMA_BASE_URL) passed through from the host env.
+with the endpoint settings passed through from the host env (PASSTHROUGH_ENV: OPENAI_API_KEY, OPENAI_BASE_URL and
+the DSLH_MODEL_* model description; see <repo>/.env.example).
 /logs/agent is Harbor's agent log dir and is synced to <trial>/agent/ on the host.
 
 Agent kwargs (`--ak key=value`), each falling back to an env var:
@@ -21,7 +22,7 @@ Agent kwargs (`--ak key=value`), each falling back to an env var:
   binary  DSLH_BINARY  (optional; host path of one binary used for every arch)
   bin_dir DSLH_BIN_DIR (default <repo>/dist; holds dslh-linux-x64 / dslh-linux-arm64)
   extra_args DSLH_EXTRA_ARGS (optional; appended verbatim to the command line)
-Model: `-m glm-5.3-flash` or `-m ollama/glm-5.3-flash` (the provider prefix is dropped).
+Model: `-m <id>`, passed to dslh as is: a pi catalog `provider/id`, or a model id on the OpenAI-compatible endpoint.
 """
 
 from __future__ import annotations
@@ -39,8 +40,12 @@ REPO = Path(__file__).resolve().parent.parent
 REMOTE_BIN = "/usr/local/bin/dslh"
 STATE = "/tmp/dslh-harbor"
 LOG_SUBDIR = "dslh"
-# OPENAI_* are the primary names; OLLAMA_* are kept as fallbacks for older .env files (dslh reads OPENAI_* first).
-PASSTHROUGH_ENV = ("OPENAI_API_KEY", "OPENAI_BASE_URL", "OLLAMA_API_KEY", "OLLAMA_BASE_URL")
+# The endpoint and the model's description (dslh's flags read these env vars; see src/pi.ts ENDPOINT_SETTINGS).
+PASSTHROUGH_ENV = (
+    "OPENAI_API_KEY", "OPENAI_BASE_URL",
+    "DSLH_MODEL_CONTEXT_WINDOW", "DSLH_MODEL_MAX_TOKENS", "DSLH_MODEL_REASONING", "DSLH_MODEL_THINKING_LEVELS",
+    "DSLH_MODEL_PRICE_INPUT", "DSLH_MODEL_PRICE_CACHED_INPUT", "DSLH_MODEL_PRICE_OUTPUT",
+)
 ARCH_SUFFIX = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}
 
 
@@ -124,9 +129,8 @@ class Dslh(BaseInstalledAgent):
 
     def _model_id(self) -> str:
         if not self.model_name:
-            raise ValueError("dslh needs a model: -m glm-5.3-flash (or ollama/<id>)")
-        name = self.model_name
-        return name.split("/", 1)[1] if name.startswith("ollama/") else name
+            raise ValueError("dslh needs a model: -m <id> (see .env.example)")
+        return self.model_name
 
     def _env(self) -> dict[str, str]:
         env = {}

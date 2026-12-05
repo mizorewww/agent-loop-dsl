@@ -2,7 +2,7 @@
 
 Runs the [FrontierHarness Eval](https://frontierharness.org) task set (`frontier-harness-eval/frontier-harness-eval@v1.1.0`,
 terminal-bench tasks) on local Docker through [Harbor](https://pypi.org/project/harbor/). You don't need Runta or Baseten.
-Models come from Ollama cloud's OpenAI-compatible endpoint.
+Models come from an OpenAI-compatible endpoint configured in `.env`. Our experiments use Ollama Cloud (`https://ollama.com/v1`).
 
 ## Setup
 
@@ -12,7 +12,10 @@ docker info                       # Docker / OrbStack must be running
 bun run build                     # or however dist/dslh-linux-{x64,arm64} get built
 ```
 
-`.env` at the repo root must define `OPENAI_API_KEY` and `OPENAI_BASE_URL` (e.g. `https://ollama.com/v1`); the older `OLLAMA_API_KEY` / `OLLAMA_BASE_URL` names still work as fallbacks.
+`.env` at the repo root (copy `.env.example`) defines the following, all passed into the container:
+- `OPENAI_API_KEY` and `OPENAI_BASE_URL`.
+- The model description `DSLH_MODEL_*`: context window, max tokens, reasoning, thinking levels and prices.
+- `DSLH_MODEL`, the default `-m`.
 `run.sh` sources it; the adapter passes both variables into the container through the exec env only.
 
 ## Run
@@ -27,7 +30,7 @@ STYLES="pi codex" WINDOWS="131072 65536" N_TASKS=5 ATTEMPTS=2 CONCURRENCY=4 harb
 harbor view jobs                           # browse results in a web UI
 ```
 
-Knobs (env): `MODEL` (default `glm-5.3-flash`), `STYLE`/`STYLES`, `WINDOW`/`WINDOWS` (default grid: 131072 65536 1048576),
+Knobs (env): `MODEL` (default `$DSLH_MODEL`), `STYLE`/`STYLES`, `WINDOW`/`WINDOWS` (default grid: 131072 65536 1048576),
 `FUEL`, `TOOLS` (`direct|codemode-on|codemode-only`, default: the style's), `BOUNDED` (`--bounded` limit; default: faithful),
 `ATTEMPTS` (`-k`), `CONCURRENCY` (`-n`), `TASKS` (space-separated globs), `N_TASKS` (`-l`), `JOBS_DIR`
 (default `<repo>/jobs`, gitignored), `EXTRA` (extra harbor flags).
@@ -40,7 +43,7 @@ Results go to `jobs/<job-name>/`. `result.json` holds the mean reward. Each tria
 ```bash
 set -a; source .env; set +a
 PYTHONPATH=harbor harbor run -d frontier-harness-eval/frontier-harness-eval@v1.1.0 -e docker \
-  -a dslh_agent:Dslh -m glm-5.3-flash --ak style=pi --ak window=131072 [--ak fuel=3000] [--ak thinking=max] [--ak tools=codemode-only] [--ak bounded=0.6] \
+  -a dslh_agent:Dslh -m "$DSLH_MODEL" --ak style=pi --ak window=131072 [--ak fuel=3000] [--ak thinking=max] [--ak tools=codemode-only] [--ak bounded=0.6] \
   -i 'terminal-bench/regex-log' -k 1 -n 2 -o jobs -y
 ```
 
@@ -52,8 +55,9 @@ to `/usr/local/bin/dslh`. It then runs `dslh --style … --instruction /tmp/dslh
 
 - Task images are amd64-only. On Apple Silicon they run under emulation, so the x64 binary is the one used. The first pull of an
   image can take minutes. Some later tasks have multi-GB images.
-- Network: tasks default to public network, so `ollama.com` is reachable from the container. The exception is
-  `batched-eval-parity`, which sets `allow_internet = false`. For that task, add `EXTRA="--allow-agent-host ollama.com"`;
+- Network: tasks default to public network, so the endpoint (`ollama.com` in our experiments) is reachable from the
+  container. The exception is `batched-eval-parity`, which sets `allow_internet = false`. For that task, add
+  `EXTRA="--allow-agent-host <endpoint host>"`. `job_config.py` adds `OPENAI_BASE_URL`'s host automatically;
   this goes through Harbor's Docker egress-control sidecar and hasn't been tested here.
 - The bun-compiled `dslh` binary is dynamically linked against glibc. Every v1.1.0 task image is Debian/Ubuntu-based, so this works for all of them.
 - The agent timeout is the task's `[agent].timeout_sec`: 900 s for many tasks, up to 8 h. Scale it with `EXTRA="--agent-timeout-multiplier 2"`.

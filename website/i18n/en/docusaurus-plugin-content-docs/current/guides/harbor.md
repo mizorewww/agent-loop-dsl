@@ -28,11 +28,19 @@ STYLE=pi WINDOW=65536 harbor/run.sh smoke 'terminal-bench/regex-log'
    bun run build:linux
    ```
 
-3. Create `.env` at the repository root with your endpoint credentials. `harbor/run.sh` and `harbor/dslh_agent.py` pass these variables only into the container process environment and never write them into job configs or logs:
+3. Copy `.env.example` to `.env` at the repository root, and set the endpoint, key and model description there. The values below are the ones our experiments use; the endpoint is Ollama Cloud. The [CLI reference](../reference/cli-and-logs) explains each `DSLH_MODEL_*` variable. `harbor/run.sh` and `harbor/dslh_agent.py` pass these variables only into the container process environment and never write them into job configs or logs:
 
    ```ini title=".env"
-   OPENAI_API_KEY=your-api-key
    OPENAI_BASE_URL=https://ollama.com/v1
+   OPENAI_API_KEY=your-api-key
+   DSLH_MODEL=deepseek-v4.1-flash:1017
+   DSLH_MODEL_CONTEXT_WINDOW=1048576
+   DSLH_MODEL_MAX_TOKENS=131072
+   DSLH_MODEL_REASONING=on
+   DSLH_MODEL_THINKING_LEVELS=xhigh=xhigh,max=max
+   DSLH_MODEL_PRICE_INPUT=0.30
+   DSLH_MODEL_PRICE_CACHED_INPUT=0.006
+   DSLH_MODEL_PRICE_OUTPUT=1.20
    ```
 
 ## Run Smoke Tests and Grids with `harbor/run.sh`
@@ -60,7 +68,7 @@ Environment variables accepted by `harbor/run.sh`:
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `MODEL` | `glm-5.3-flash` | Model ID passed to `dslh --model`. |
+| `MODEL` | `$DSLH_MODEL` | Model ID passed to `dslh --model`. |
 | `STYLE` / `STYLES` | `pi codex claude-code swe-agent gemini-cli plan-execute` | Single style (`smoke`, `tasks`) or space-separated list (`grid`); also accepts `swe-agent-bounded`, `pi-codemode`, `swe-agent-codemode`. |
 | `WINDOW` / `WINDOWS` | `131072` / `131072 65536 1048576` | Single window or space-separated list for `grid`. |
 | `FUEL` | `dslh` default (`3000`) | Optional `--fuel` override. |
@@ -79,7 +87,7 @@ Sequential `run.sh grid` jobs wait for the slowest task of one style before star
 ```bash
 uv run --no-project harbor/job_config.py \
   --job-name exp-w64k \
-  --model deepseek-v4.1-flash:1017 \
+  --model "$DSLH_MODEL" \
   --styles pi codex claude-code swe-agent gemini-cli plan-execute \
   --windows 65536 \
   --bounded none 0.6 \
@@ -90,7 +98,7 @@ set -a; source .env; set +a
 PYTHONPATH=harbor harbor run -c /tmp/exp-w64k.json -y
 ```
 
-`job_config.py` also adds `"extra_allowed_hosts": ["ollama.com"]` so tasks with `allow_internet = false` (such as `batched-eval-parity`) can still reach the model endpoint, and sets `verifier_timeout_multiplier` to `3.0` by default.
+`job_config.py` also adds `OPENAI_BASE_URL`'s host to `"extra_allowed_hosts"` (override with `--allow-host`; `ollama.com` in our experiments), so tasks with `allow_internet = false` (such as `batched-eval-parity`) can still reach the model endpoint, and sets `verifier_timeout_multiplier` to `3.0` by default.
 
 ## Summarize Results with `analysis/summarize.py`
 

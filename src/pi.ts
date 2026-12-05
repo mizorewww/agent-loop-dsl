@@ -1,7 +1,7 @@
 /**
  * The world, built from pi-sdk:
- *   - models + auth:  pi-ai's built-in catalog (`builtinModels`), plus an "ollama" provider (`createProvider`,
- *                     openai-completions, `envApiKeyAuth`) for Ollama's OpenAI-compatible endpoint
+ *   - models + auth:  pi-ai's built-in catalog (`builtinModels`), plus an "openai-compatible" provider
+ *                     (`createProvider`, openai-completions, `envApiKeyAuth`) for a configured endpoint model
  *   - model calls:    `Models.completeSimple`, retried by `retryAssistantCall`; a context overflow is returned, not
  *                     retried (the loop compacts); cost from `calculateCost`
  *   - tools:          pi-coding-agent `createCodingTools` (read/bash/edit/write), run by pi-agent-core `runToolCall`
@@ -10,7 +10,7 @@
 import { runToolCall, type AgentTool } from "@earendil-works/pi-agent-core";
 import {
   calculateCost, contentText, createProvider, envApiKeyAuth, isContextOverflow, retryAssistantCall,
-  type Api, type Model, type Models, type ModelThinkingLevel, type MutableModels, type RetryCallbacks, type RetryPolicy,
+  type Api, type Model, type Models, type ModelThinkingLevel, type MutableModels, type ThinkingLevelMap, type RetryCallbacks, type RetryPolicy,
   type ToolResultMessage,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
@@ -18,41 +18,101 @@ import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { convertToLlm, createCodingTools, createReadTool } from "@earendil-works/pi-coding-agent";
 import type { LLMOptions, ToolResult, World } from "./core/types";
 
-/** Env vars for the OpenAI-compatible endpoint, in order; the OLLAMA_* names are kept as fallbacks for older setups. */
-export const API_KEY_ENV = ["OPENAI_API_KEY", "OLLAMA_API_KEY"];
-export const BASE_URL_ENV = ["OPENAI_BASE_URL", "OLLAMA_BASE_URL"];
-export const DEFAULT_BASE_URL = "https://ollama.com/v1";
-
-/** The endpoint: an explicit --base-url, else the first set BASE_URL_ENV var, else DEFAULT_BASE_URL. */
-export const baseUrlFrom = (flag: string | undefined, env: Record<string, string | undefined> = process.env) =>
-  flag ?? BASE_URL_ENV.map((k) => env[k]).find((v) => v) ?? DEFAULT_BASE_URL;
-
 export const DEFAULT_RETRY: RetryPolicy = { enabled: true, maxRetries: 4, baseDelayMs: 2000 };
 
 /**
- * "provider/id" from pi's catalog (key from the provider's usual env var), or a bare id / "ollama/<id>" on the
- * OpenAI-compatible endpoint at `baseUrl` (key from OPENAI_API_KEY, else the older OLLAMA_API_KEY).
+ * A model on an OpenAI-compatible endpoint (chat completions), described by configuration rather than a catalog:
+ * the fields of pi's `Model` that the endpoint cannot tell us.
  */
-export function resolveModel(spec: string, o: { baseUrl: string; contextWindow?: number; maxTokens?: number }): { models: MutableModels; model: Model<Api> } {
+export interface EndpointConfig {
+  baseUrl: string;
+  contextWindow: number;
+  maxTokens: number;
+  /** Whether the model reasons; pi then sends `--thinking` as `reasoning_effort`. */
+  reasoning: boolean;
+  /** pi's `thinkingLevelMap`: how levels go on the wire. Unset: OpenAI's levels (minimal…high), so xhigh and max are
+   *  clamped to high; endpoints that accept more say so, e.g. `xhigh=xhigh,max=max`. */
+  thinkingLevelMap?: ThinkingLevelMap;
+  /** USD per 1M tokens (pi's `ModelCost`), for `calculateCost`. */
+  cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
+}
+
+/** Each setting: CLI flag (without --) and env var. The flag wins. */
+export const ENDPOINT_SETTINGS = {
+  baseUrl: ["base-url", "OPENAI_BASE_URL"],
+  contextWindow: ["context-window", "DSLH_MODEL_CONTEXT_WINDOW"],
+  maxTokens: ["max-tokens", "DSLH_MODEL_MAX_TOKENS"],
+  reasoning: ["reasoning", "DSLH_MODEL_REASONING"],
+  thinkingLevels: ["thinking-levels", "DSLH_MODEL_THINKING_LEVELS"],
+  priceInput: ["price-input", "DSLH_MODEL_PRICE_INPUT"],
+  priceCachedInput: ["price-cached-input", "DSLH_MODEL_PRICE_CACHED_INPUT"],
+  priceOutput: ["price-output", "DSLH_MODEL_PRICE_OUTPUT"],
+} as const;
+export const API_KEY_ENV = "OPENAI_API_KEY";
+
+type Source = Record<string, string | undefined>;
+
+/**
+ * The endpoint model's configuration from flags and env. Required: base URL, context window, max output tokens (there
+ * is no sensible default for another model's limits). Optional: reasoning (default off), thinking-level map (default:
+ * OpenAI's levels), prices (default 0).
+ */
+export function endpointConfig(flags: Source, env: Source = process.env): EndpointConfig {
+  const get = (k: keyof typeof ENDPOINT_SETTINGS) => {
+    const [flag, name] = ENDPOINT_SETTINGS[k];
+    const v = flags[flag] ?? env[name];
+    return v === undefined || v === "" ? undefined : v;
+  };
+  const missing = (["baseUrl", "contextWindow", "maxTokens"] as const).filter((k) => get(k) === undefined)
+    .map((k) => `--${ENDPOINT_SETTINGS[k][0]} or ${ENDPOINT_SETTINGS[k][1]}`);
+  if (missing.length) throw new Error(`an OpenAI-compatible endpoint model needs: ${missing.join(", ")} (see .env.example)`);
+  const num = (k: keyof typeof ENDPOINT_SETTINGS, fallback?: number) => {
+    const v = get(k);
+    if (v === undefined) return fallback!;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 0) throw new Error(`${ENDPOINT_SETTINGS[k][1]} must be a non-negative number, got "${v}"`);
+    return n;
+  };
+  const reasoning = get("reasoning");
+  if (reasoning !== undefined && !/^(on|off|true|false|1|0)$/.test(reasoning)) throw new Error(`${ENDPOINT_SETTINGS.reasoning[1]} must be on or off`);
+  const levels = get("thinkingLevels");
+  return {
+    baseUrl: get("baseUrl")!, contextWindow: num("contextWindow"), maxTokens: num("maxTokens"),
+    reasoning: reasoning !== undefined && /^(on|true|1)$/.test(reasoning),
+    ...(levels ? { thinkingLevelMap: parseLevels(levels) } : {}),
+    cost: { input: num("priceInput", 0), cacheRead: num("priceCachedInput", 0), output: num("priceOutput", 0), cacheWrite: 0 },
+  };
+}
+
+/** "xhigh=xhigh,max=max,minimal=" → { xhigh: "xhigh", max: "max", minimal: null } (empty = unsupported). */
+export function parseLevels(text: string): ThinkingLevelMap {
+  const map: Record<string, string | null> = {};
+  for (const part of text.split(",").map((p) => p.trim()).filter(Boolean)) {
+    const [level, value] = part.split("=").map((x) => x.trim());
+    if (!level || value === undefined) throw new Error(`thinking levels: expected level=value, got "${part}"`);
+    map[level] = value === "" ? null : value;
+  }
+  return map as ThinkingLevelMap;
+}
+
+/**
+ * "provider/id" from pi's catalog (key from the provider's usual env var); any other spec is a model id on the
+ * OpenAI-compatible endpoint described by `endpoint()` (key from OPENAI_API_KEY), which is only read in that case.
+ */
+export function resolveModel(spec: string, endpoint: () => EndpointConfig): { models: MutableModels; model: Model<Api> } {
   const models = builtinModels();
   const slash = spec.indexOf("/");
-  if (slash > 0 && spec.slice(0, slash) !== "ollama") {
-    const model = models.getModel(spec.slice(0, slash), spec.slice(slash + 1));
-    if (!model) throw new Error(`unknown model "${spec}" (use provider/id from pi's catalog, or an Ollama model id)`);
-    return { models, model };
-  }
-  const id = slash > 0 ? spec.slice(slash + 1) : spec;
+  const catalog = slash > 0 ? models.getModel(spec.slice(0, slash), spec.slice(slash + 1)) : undefined;
+  if (catalog) return { models, model: catalog };
+  const c = endpoint();
   const model: Model<"openai-completions"> = {
-    // Reasoning model: `reasoning` effort is sent as `reasoning_effort`. The map makes pi keep "xhigh"/"max" as they
-    // are instead of clamping them to "high" (FrontierHarness runs with effort max and 131072 output tokens).
-    id, name: id, api: "openai-completions", provider: "ollama", baseUrl: o.baseUrl, input: ["text"], reasoning: true,
-    thinkingLevelMap: { xhigh: "xhigh", max: "max" },
-    contextWindow: o.contextWindow ?? 1_048_576, maxTokens: o.maxTokens ?? 131_072,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    id: spec, name: spec, api: "openai-completions", provider: "openai-compatible", baseUrl: c.baseUrl, input: ["text"],
+    reasoning: c.reasoning, ...(c.thinkingLevelMap ? { thinkingLevelMap: c.thinkingLevelMap } : {}),
+    contextWindow: c.contextWindow, maxTokens: c.maxTokens, cost: c.cost,
   };
   models.setProvider(createProvider({
-    id: "ollama", name: "Ollama", baseUrl: o.baseUrl, models: [model], api: openAICompletionsApi(),
-    auth: { apiKey: envApiKeyAuth("OpenAI-compatible API key", API_KEY_ENV) },
+    id: "openai-compatible", name: "OpenAI-compatible endpoint", baseUrl: c.baseUrl, models: [model], api: openAICompletionsApi(),
+    auth: { apiKey: envApiKeyAuth("OpenAI-compatible API key", [API_KEY_ENV]) },
   }));
   return { models, model };
 }

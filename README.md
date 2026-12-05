@@ -105,7 +105,7 @@ Safety comes from capabilities:
 
 pi-sdk does the actual work, all of it in `src/pi.ts` and the steps:
 
-- **Models and auth:** pi-ai's built-in catalog, plus an `ollama` provider made with `createProvider`.
+- **Models and auth:** pi-ai's built-in catalog, plus an `openai-compatible` provider made with `createProvider` for a configured endpoint model.
 - **Model calls:** `retryAssistantCall` handles retries, and `calculateCost` computes cost.
 - **Tools:** `runToolCall` runs them, with the real assistant message and context.
 - **Token estimates:** `estimateContextTokens`, anchored on the reported usage.
@@ -132,22 +132,33 @@ harbor/         Harbor adapter for FrontierHarness Eval (see harbor/README.md)
 ```sh
 bun install
 bun run typecheck && bun test
-# .env: OPENAI_API_KEY=...  OPENAI_BASE_URL=https://ollama.com/v1
-#   any OpenAI-compatible endpoint works; the experiments use Ollama Cloud (https://ollama.com/v1, the default).
-#   The older OLLAMA_API_KEY / OLLAMA_BASE_URL names are still read as fallbacks.
-bun --env-file=.env src/cli.ts --style pi --model deepseek-v4.1-flash:1017 \
+cp .env.example .env   # then set OPENAI_API_KEY and describe your endpoint's model
+bun --env-file=.env src/cli.ts --style pi --model "$DSLH_MODEL" \
   --instruction task.md --cwd ./repo --window 16384 --log runs/pi
 ```
 
 ```
 dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|pi-codemode|swe-agent-codemode> | --program <file.ts>
-     --instruction <file> [--model glm-5.3-flash | provider/id] [--window 131072] [--fuel 3000]
+     --instruction <file> --model <provider/id | endpoint model id> [--window <tokens>] [--fuel 3000]
      [--thinking off|…|max (default max)] [--tools direct|codemode-on|codemode-only (default: the style's)]
-     [--bounded <limit>] [--log <dir>] [--cwd <dir>] [--base-url URL] [--timeout-ms N] [--record <file>] [--replay <file>]
+     [--bounded <limit>] [--log <dir>] [--cwd <dir>] [--timeout-ms N] [--record <file>] [--replay <file>]
+     endpoint model: [--base-url URL] [--context-window N] [--max-tokens N] [--reasoning on|off]
+                     [--thinking-levels LIST] [--price-input X] [--price-cached-input X] [--price-output X]
 ```
 
-- **`--model`:** a bare id is an Ollama model on the OpenAI-compatible endpoint. `provider/id` selects a model from pi's catalog, using that provider's usual API-key environment variable.
-- **`--window`:** the context window that compaction triggers measure against.
+- **`--model`:** `provider/id` from pi's catalog uses that provider's usual API-key environment variable. Any other id is a model on an OpenAI-compatible endpoint (chat completions), such as OpenAI, vLLM or LiteLLM, with its key in `OPENAI_API_KEY`. The endpoint cannot describe the model, so its settings come from a flag or, failing that, an env var (see `.env.example`):
+
+  | Flag | Env var | Meaning |
+  |---|---|---|
+  | `--base-url` | `OPENAI_BASE_URL` | endpoint URL (required) |
+  | `--context-window` | `DSLH_MODEL_CONTEXT_WINDOW` | the model's real context window, in tokens (required) |
+  | `--max-tokens` | `DSLH_MODEL_MAX_TOKENS` | maximum output tokens (required) |
+  | `--reasoning` | `DSLH_MODEL_REASONING` | `on`: `--thinking` goes out as `reasoning_effort` (default `off`) |
+  | `--thinking-levels` | `DSLH_MODEL_THINKING_LEVELS` | pi's `thinkingLevelMap`, e.g. `xhigh=xhigh,max=max` |
+  | `--price-input`, `--price-cached-input`, `--price-output` | `DSLH_MODEL_PRICE_*` | USD per 1M tokens (default 0) |
+
+  Without `--thinking-levels`, only OpenAI's levels go out (minimal to high); xhigh and max are sent as high. An endpoint that accepts more levels must say so.
+- **`--window`:** the context window that compaction triggers measure against. It defaults to the model's context window.
 - **Exit codes:** 0 when the agent finishes, 2 when it runs out of fuel, 130 when interrupted, and 1 on any other error.
 - **`<log>/` contents:**
   - `events.jsonl`: one line per start, llm, tool, codemode, read, retry, compaction, compaction-violation, bounded-fallback or error event

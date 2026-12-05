@@ -9,10 +9,12 @@ description: dslh 命令行参数、退出码、环境变量、events.jsonl 事�
 
 ```bash
 dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|swe-agent-bounded|pi-codemode|swe-agent-codemode> | --program <file.ts>
-     --instruction <file> [--model glm-5.3-flash | provider/id] [--window 131072] [--fuel 3000]
+     --instruction <file> --model <provider/id | endpoint model id> [--window <tokens>] [--fuel 3000]
      [--thinking off|minimal|low|medium|high|xhigh|max] [--tools direct|codemode-on|codemode-only]
-     [--bounded <limit>] [--log <dir>] [--cwd <dir>] [--base-url URL] [--timeout-ms N]
+     [--bounded <limit>] [--log <dir>] [--cwd <dir>] [--timeout-ms N]
      [--record <file>] [--replay <file>]
+     endpoint model: [--base-url URL] [--context-window N] [--max-tokens N] [--reasoning on|off]
+                     [--thinking-levels LIST] [--price-input X] [--price-cached-input X] [--price-output X]
 ```
 
 ## 命令行参数
@@ -22,24 +24,40 @@ dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|swe-agent-b
 | `--style <name>` | 与 `--program` 二选一必填 | `styles` 中的内置 style 名称（`pi`、`codex`、`claude-code`、`swe-agent`、`swe-agent-bounded`、`gemini-cli`、`plan-execute`、`pi-codemode`、`swe-agent-codemode`）。 |
 | `--program <file.ts>` | 与 `--style` 二选一必填 | 自定义 TypeScript 模块路径，需导出 `program(dsl): Program` 或 `default: Program`。 |
 | `--instruction <file>` | 必填 | 存放任务说明文本的文件路径。 |
-| `--model <spec>` | `glm-5.3-flash` | 裸模型 ID 或 `ollama/<id>` 连接 `--base-url` 指定的兼容 OpenAI 接口；`<provider>/<id>` 从 `pi-ai` 内置目录解析。 |
-| `--window <N>` | `131072` | 传给 compaction 触发器与 `bounded()` 的目标窗口 token 数（`ctx.window`）。 |
+| `--model <spec>` | 必填 | `<provider>/<id>` 从 `pi-ai` 内置目录解析；其他 ID 视为兼容 OpenAI 接口上的模型（见下方“接口模型配置”）。 |
+| `--window <N>` | 模型的上下文窗口 | 传给 compaction 触发器与 `bounded()` 的目标窗口 token 数（`ctx.window`）。 |
 | `--fuel <N>` | `3000` | 单次运行允许的最大外部 `io` 调用次数（含 `llm`、`tool`、`readFile`、`script` 及脚本嵌套工具调用），超限抛出 `OutOfFuel`。 |
 | `--thinking <level>` | `max` | 作用于全部模型调用的推理档位：`off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`。 |
 | `--tools <mode>` | style 自身设置（`direct`） | 覆盖 `AgentSpec.tools`：`direct`、`codemode-on` 或 `codemode-only`。 |
 | `--bounded <limit>` | 未启用 | 用 `bounded(r, { limit })` 包裹 `remember` 阶段。正数：`<= 1` 表示 `--window` 的比例，`> 1` 表示明确 token 数。 |
 | `--log <dir>` | 未启用 | 写出 `events.jsonl`、`summary.json` 与 `session/*.jsonl` 的日志目录。 |
 | `--cwd <dir>` | `process.cwd()` | `bash`、`read`、`edit`、`write` 四个工具执行时的工作目录。 |
-| `--base-url <URL>` | 环境变量或 `https://ollama.com/v1` | 裸模型 ID 或 `ollama/<id>` 使用的接口地址；未传时依次读取 `OPENAI_BASE_URL`、`OLLAMA_BASE_URL`（旧名），最后回退到 `https://ollama.com/v1`。 |
 | `--timeout-ms <N>` | 无限制 | 单次 HTTP 模型请求的超时毫秒数。 |
 | `--record <file>` | 未启用 | 进程退出时将整次运行的 `IOLog` JSON 数组写入 `<file>`。 |
 | `--replay <file>` | 未启用 | 从 `<file>` 读取 `IOLog` JSON 数组，请求匹配期间执行确定性重放，分叉后自动转在线调用。 |
 | `--help` | `false` | 向 `stderr` 打印用法说明并以退出码 `0` 退出。 |
 
+## 接口模型配置
+
+不在 `pi-ai` 内置目录中的 `--model` 会在兼容 OpenAI 接口（chat completions）上构造一个 `openai-compatible` provider 的模型。接口无法告知模型的规格，因此这些字段（对应 `pi-ai` `Model` 的同名字段）由参数或环境变量给出，参数优先。缺少必填项时，`dslh` 会报错并列出缺少的参数与变量名。仓库根目录的 `.env.example` 给出了一份完整示例。
+
+| 参数 | 环境变量 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `--base-url <URL>` | `OPENAI_BASE_URL` | 必填 | 接口地址。 |
+| `--context-window <N>` | `DSLH_MODEL_CONTEXT_WINDOW` | 必填 | 模型真实的上下文窗口（`Model.contextWindow`），也是 `--window` 的默认值。 |
+| `--max-tokens <N>` | `DSLH_MODEL_MAX_TOKENS` | 必填 | 最大输出 token 数（`Model.maxTokens`；推理与回答共用）。 |
+| `--reasoning on\|off` | `DSLH_MODEL_REASONING` | `off` | 是否为推理模型。`on` 时 `--thinking` 以 `reasoning_effort` 发送。 |
+| `--thinking-levels <list>` | `DSLH_MODEL_THINKING_LEVELS` | 未设置 | `pi-ai` 的 `thinkingLevelMap`，格式为 `level=value,…`，值为空表示不支持该档位，例如 `xhigh=xhigh,max=max`。 |
+| `--price-input <X>` | `DSLH_MODEL_PRICE_INPUT` | `0` | 未缓存输入单价（美元 / 百万 token）。 |
+| `--price-cached-input <X>` | `DSLH_MODEL_PRICE_CACHED_INPUT` | `0` | 缓存读取单价（`Model.cost.cacheRead`）。 |
+| `--price-output <X>` | `DSLH_MODEL_PRICE_OUTPUT` | `0` | 输出单价。 |
+
+`reasoning_effort` 是 OpenAI 的参数，标准取值只有 `minimal` 到 `high`。不设 `--thinking-levels` 时，`pi-ai` 会把 `xhigh` 和 `max` 降为 `high` 再发送。如果接口接受更高的档位，需要显式声明。
+
 ## 环境变量与进程退出码
 
-- **接口鉴权**：裸 ID 与 `ollama/<id>` 模型优先读取 `OPENAI_API_KEY`，未设置时回退读取旧名 `OLLAMA_API_KEY`（适用于任何兼容 OpenAI 接口的服务）；内置目录 `<provider>/<id>` 模型读取 `pi-ai` 约定的对应厂商环境变量（如 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`GEMINI_API_KEY`）。
-- **服务地址**：`OPENAI_BASE_URL`（或回退旧名 `OLLAMA_BASE_URL`）用于指定默认 `--base-url`。
+- **接口鉴权**：接口模型读取 `OPENAI_API_KEY`；内置目录 `<provider>/<id>` 模型读取 `pi-ai` 约定的对应厂商环境变量（如 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`GEMINI_API_KEY`）。
+- **接口与模型规格**：见上方“接口模型配置”。
 
 | 退出码 | `summary.json` 中的 `exit` | 含义 |
 | :--- | :--- | :--- |
@@ -83,7 +101,7 @@ dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|swe-agent-b
 - **调用次数、耗时、费用与 Token 汇总**：
   - `llmCalls`、`toolCalls`、`toolErrors`、`fileReads` (`number`)
   - `llmMs`、`toolMs` (`number`)：模型与工具报告的执行毫秒数总和。
-  - `cost` (`number`)：按 `pi-ai` `calculateCost` 累加的美元花费（自定义 Ollama 模型单价配置为 `0` 时该字段为 `0`；基准评测由 `analysis/summarize.py` 按真实 token 单价核算）。
+  - `cost` (`number`)：按 `pi-ai` `calculateCost` 累加的美元花费（接口模型按 `DSLH_MODEL_PRICE_*` 计价，未配置单价时为 `0`；`analysis/summarize.py` 可用 `--price-*` 或同名环境变量重新核算）。
   - `tokens`：`{ input, output, cacheRead, cacheWrite, total }` 累计 token 用量。
 - **Compaction 与契约汇总**：
   - `compactionCount` (`number`)：`compactions` 数组长度（统计 `remember` 与 `init` 阶段，不含 `view`）。

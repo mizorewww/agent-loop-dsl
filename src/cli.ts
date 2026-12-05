@@ -12,24 +12,32 @@ import { direct } from "./steps/tools/direct";
 import { codemode } from "./steps/tools/codemode";
 import { tokens } from "./lib/compaction";
 import { toolCalls, user } from "./lib/msg";
-import { baseUrlFrom, piWorld, resolveModel } from "./pi";
+import { ENDPOINT_SETTINGS, endpointConfig, piWorld, resolveModel } from "./pi";
 
 const USAGE = `dslh --style <${Object.keys(dsl.styles).join("|")}> | --program <file.ts>
-     --instruction <file> [--model glm-5.3-flash | provider/id] [--window 131072] [--fuel 3000]
+     --instruction <file> --model <provider/id from pi's catalog | model id on the OpenAI-compatible endpoint>
+     [--window <tokens> (default: the model's context window)] [--fuel 3000]
      [--thinking off|minimal|low|medium|high|xhigh|max (default max)] [--tools direct|codemode-on|codemode-only (default: the style's)]
      [--bounded <limit: fraction of the window, or tokens> (wrap the style's remember in bounded())]
-     [--log <dir>] [--cwd <dir>] [--base-url URL] [--timeout-ms N] [--record <file>] [--replay <file>]`;
+     [--log <dir>] [--cwd <dir>] [--timeout-ms N] [--record <file>] [--replay <file>]
+  Endpoint model (any --model that is not in pi's catalog; flag or env, see .env.example):
+     --base-url | OPENAI_BASE_URL (required)   --context-window | DSLH_MODEL_CONTEXT_WINDOW (required)
+     --max-tokens | DSLH_MODEL_MAX_TOKENS (required)   --reasoning on|off | DSLH_MODEL_REASONING (default off)
+     --thinking-levels | DSLH_MODEL_THINKING_LEVELS (e.g. xhigh=xhigh,max=max; default: OpenAI's levels)
+     --price-input / --price-cached-input / --price-output | DSLH_MODEL_PRICE_* (USD per 1M tokens, default 0)
+     API key: OPENAI_API_KEY`;
 
 const { values: a } = parseArgs({
   options: {
     style: { type: "string" }, program: { type: "string" }, instruction: { type: "string" },
-    model: { type: "string", default: "glm-5.3-flash" }, window: { type: "string", default: "131072" },
+    model: { type: "string" }, window: { type: "string" },
+    ...Object.fromEntries(Object.values(ENDPOINT_SETTINGS).map(([flag]) => [flag, { type: "string" as const }])),
     fuel: { type: "string", default: "3000" }, thinking: { type: "string", default: "max" }, tools: { type: "string" }, bounded: { type: "string" }, log: { type: "string" }, cwd: { type: "string" },
-    "base-url": { type: "string" }, "timeout-ms": { type: "string" },
+    "timeout-ms": { type: "string" },
     record: { type: "string" }, replay: { type: "string" }, help: { type: "boolean" },
   },
 });
-if (a.help || !a.instruction || !(a.style || a.program)) { console.error(USAGE); process.exit(a.help ? 0 : 64); }
+if (a.help || !a.instruction || !a.model || !(a.style || a.program)) { console.error(USAGE); process.exit(a.help ? 0 : 64); }
 
 async function loadProgram(): Promise<Program> {
   if (a.style) {
@@ -47,7 +55,8 @@ const t0 = Date.now();
 const logDir = a.log ? resolve(a.log) : undefined;
 if (logDir) mkdirSync(logDir, { recursive: true });
 const cwd = resolve(a.cwd ?? process.cwd());
-const window = Number(a.window), fuel = Number(a.fuel);
+const fuel = Number(a.fuel);
+let window = a.window ? Number(a.window) : NaN; // default: the model's context window, once resolved
 const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 const thinking = a.thinking as (typeof THINKING)[number];
 if (!THINKING.includes(thinking)) { console.error(`--thinking must be one of ${THINKING.join("|")}`); process.exit(64); }
@@ -110,8 +119,8 @@ let result: Result | undefined, exit = "error", code = 1, error: string | undefi
 let io: ReturnType<typeof guard> | undefined;
 
 try {
-  const baseUrl = baseUrlFrom(a["base-url"]);
-  const { models, model } = resolveModel(a.model!, { baseUrl });
+  const { models, model } = resolveModel(a.model!, () => endpointConfig(a as unknown as Record<string, string | undefined>));
+  if (!a.window) window = model.contextWindow;
   const world = piWorld({
     models, model, cwd, thinking, timeoutMs: a["timeout-ms"] ? Number(a["timeout-ms"]) : undefined,
     onRetry: (attempt, max, delayMs, err) => log("retry", { attempt, max, delayMs, error: err.slice(0, 300) }, `${attempt}/${max} in ${delayMs}ms: ${err.slice(0, 120)}`),

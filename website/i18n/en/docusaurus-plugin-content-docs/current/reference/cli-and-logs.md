@@ -9,10 +9,12 @@ description: Reference for dslh CLI flags, exit codes, environment variables, ev
 
 ```bash
 dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|swe-agent-bounded|pi-codemode|swe-agent-codemode> | --program <file.ts>
-     --instruction <file> [--model glm-5.3-flash | provider/id] [--window 131072] [--fuel 3000]
+     --instruction <file> --model <provider/id | endpoint model id> [--window <tokens>] [--fuel 3000]
      [--thinking off|minimal|low|medium|high|xhigh|max] [--tools direct|codemode-on|codemode-only]
-     [--bounded <limit>] [--log <dir>] [--cwd <dir>] [--base-url URL] [--timeout-ms N]
+     [--bounded <limit>] [--log <dir>] [--cwd <dir>] [--timeout-ms N]
      [--record <file>] [--replay <file>]
+     endpoint model: [--base-url URL] [--context-window N] [--max-tokens N] [--reasoning on|off]
+                     [--thinking-levels LIST] [--price-input X] [--price-cached-input X] [--price-output X]
 ```
 
 ## CLI Flags
@@ -22,24 +24,40 @@ dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|swe-agent-b
 | `--style <name>` | required (or `--program`) | Built-in style name from `styles` (`pi`, `codex`, `claude-code`, `swe-agent`, `swe-agent-bounded`, `gemini-cli`, `plan-execute`, `pi-codemode`, `swe-agent-codemode`). |
 | `--program <file.ts>` | required (or `--style`) | Path to a TypeScript module exporting `program(dsl): Program` or `default: Program`. |
 | `--instruction <file>` | required | File containing the task prompt string. |
-| `--model <spec>` | `glm-5.3-flash` | Bare ID or `ollama/<id>` uses the OpenAI-compatible endpoint at `--base-url`; `<provider>/<id>` resolves from `pi-ai`'s built-in catalog. |
-| `--window <N>` | `131072` | Context window size in tokens (`ctx.window`) passed to compaction triggers and `bounded()`. |
+| `--model <spec>` | required | `<provider>/<id>` resolves from `pi-ai`'s built-in catalog; any other ID is a model on the OpenAI-compatible endpoint (see "Endpoint Model Configuration" below). |
+| `--window <N>` | the model's context window | Context window size in tokens (`ctx.window`) passed to compaction triggers and `bounded()`. |
 | `--fuel <N>` | `3000` | Maximum `io` calls (`llm`, `tool`, `readFile`, `script`, and nested tool calls) allowed before throwing `OutOfFuel`. |
 | `--thinking <level>` | `max` | Reasoning effort applied to all model calls: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. |
 | `--tools <mode>` | style's own (`direct`) | Overrides `AgentSpec.tools`: `direct`, `codemode-on`, or `codemode-only`. |
 | `--bounded <limit>` | unset | Wraps the program's `remember` phase in `bounded(r, { limit })`. Positive number: `<= 1` is a fraction of `--window`, `> 1` is tokens. |
 | `--log <dir>` | unset | Directory where `events.jsonl`, `summary.json`, and `session/*.jsonl` are written. |
 | `--cwd <dir>` | `process.cwd()` | Working directory for `bash`, `read`, `edit`, and `write`. |
-| `--base-url <URL>` | env or `https://ollama.com/v1` | Base URL for bare or `ollama/<id>` model specs. Falls back to `OPENAI_BASE_URL`, then the older `OLLAMA_BASE_URL`, then `https://ollama.com/v1`. |
 | `--timeout-ms <N>` | unset | Per-request HTTP timeout in milliseconds for model calls. |
 | `--record <file>` | unset | Writes the run's `IOLog` JSON array to `<file>` on exit. |
 | `--replay <file>` | unset | Reads an `IOLog` JSON array from `<file>` and replays matching prefix calls before going live. |
 | `--help` | `false` | Prints usage text to `stderr` and exits with code `0`. |
 
+## Endpoint Model Configuration
+
+A `--model` that is not in `pi-ai`'s catalog becomes a model of an `openai-compatible` provider on an OpenAI-compatible (chat completions) endpoint. The endpoint cannot describe the model, so these fields come from a flag or, failing that, an env var. They match the fields of the same name on `pi-ai`'s `Model`. If a required setting is missing, `dslh` fails with an error that names the flag and the variable. `.env.example` at the repository root is a complete example.
+
+| Flag | Env var | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--base-url <URL>` | `OPENAI_BASE_URL` | required | Endpoint URL. |
+| `--context-window <N>` | `DSLH_MODEL_CONTEXT_WINDOW` | required | The model's real context window (`Model.contextWindow`); also the default `--window`. |
+| `--max-tokens <N>` | `DSLH_MODEL_MAX_TOKENS` | required | Maximum output tokens (`Model.maxTokens`; shared by reasoning and the answer). |
+| `--reasoning on\|off` | `DSLH_MODEL_REASONING` | `off` | Reasoning model; when `on`, `--thinking` is sent as `reasoning_effort`. |
+| `--thinking-levels <list>` | `DSLH_MODEL_THINKING_LEVELS` | unset | `pi-ai`'s `thinkingLevelMap` as `level=value,…` (empty value = unsupported), e.g. `xhigh=xhigh,max=max`. |
+| `--price-input <X>` | `DSLH_MODEL_PRICE_INPUT` | `0` | USD per 1M uncached input tokens. |
+| `--price-cached-input <X>` | `DSLH_MODEL_PRICE_CACHED_INPUT` | `0` | USD per 1M cached input tokens (`Model.cost.cacheRead`). |
+| `--price-output <X>` | `DSLH_MODEL_PRICE_OUTPUT` | `0` | USD per 1M output tokens. |
+
+`reasoning_effort` is an OpenAI parameter, and its standard values run only from `minimal` to `high`. Without `--thinking-levels`, `pi-ai` clamps `xhigh` and `max` to `high`. An endpoint that accepts more levels must declare them.
+
 ## Environment Variables and Exit Codes
 
-- **Authentication**: Bare / `ollama/<id>` models read `OPENAI_API_KEY`, falling back to the older `OLLAMA_API_KEY` (any OpenAI-compatible endpoint). Catalog `<provider>/<id>` models read that provider's standard API key environment variable in `pi-ai` (such as `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`).
-- **Endpoint**: `OPENAI_BASE_URL` (or the older fallback `OLLAMA_BASE_URL`) sets the default `--base-url`.
+- **Authentication**: Endpoint models read `OPENAI_API_KEY`. Catalog `<provider>/<id>` models read that provider's standard API key environment variable in `pi-ai` (such as `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`).
+- **Endpoint and model description**: See "Endpoint Model Configuration" above.
 
 | Exit code | `summary.json` `exit` | Meaning |
 | :--- | :--- | :--- |
@@ -83,7 +101,7 @@ Written to `<log>/summary.json` in `finally` before `dslh` exits:
 - **Call, timing, cost, and token totals**:
   - `llmCalls`, `toolCalls`, `toolErrors`, `fileReads` (`number`)
   - `llmMs`, `toolMs` (`number`): Sum of reported model and tool durations in milliseconds.
-  - `cost` (`number`): Total USD cost computed by `pi-ai`'s `calculateCost` (`0` on zero-priced custom Ollama models; `analysis/summarize.py` computes benchmark cost from token counts).
+  - `cost` (`number`): Total USD cost computed by `pi-ai`'s `calculateCost` (endpoint models use the `DSLH_MODEL_PRICE_*` prices, `0` when unset; `analysis/summarize.py` can recompute with `--price-*` or the same env vars).
   - `tokens`: `{ input, output, cacheRead, cacheWrite, total }` summed across all `llm` calls.
 - **Compaction and contract totals**:
   - `compactionCount` (`number`): Length of `compactions` (`remember` and `init` compactions; excludes `view`).

@@ -1,0 +1,34 @@
+:root {
+  --ifm-color-primary: #0369a1;
+  --ifm-color-primary-dark: #035f91;
+  --ifm-color-primary-darker: #025989;
+  --ifm-color-primary-darkest: #024971;
+  --ifm-color-primary-light: #0373b1;
+  --ifm-color-primary-lighter: #0479b9;
+  --ifm-color-primary-lightest: #0489d1;
+  --ifm-code-font-size: 92%;
+  --ifm-font-family-base: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --docusaurus-highlighted-code-line-bg: rgba(3, 105, 161, 0.1);
+}
+
+[data-theme='dark'] {
+  --ifm-color-primary: #38bdf8;
+  --ifm-color-primary-dark: #1ab2f7;
+  --ifm-color-primary-darker: #0bacf6;
+  --ifm-color-primary-darkest: #078fd0;
+  --ifm-color-primary-light: #56c8f9;
+  --ifm-color-primary-lighter: #65cefa;
+  --ifm-color-primary-lightest: #92dcfb;
+  --docusaurus-highlighted-code-line-bg: rgba(56, 189, 248, 0.16);
+}
+
+.markdown p,
+.markdown li {
+  line-height: 1.75;
+}
+
+.markdown table {
+  display: table;
+  width: 100%;
+}

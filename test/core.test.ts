@@ -1,37 +1,34 @@
 import { expect, test } from "bun:test";
-import { guard, initState, loop, OutOfFuel, pipe, run, when, branch, type IOLog, type Step } from "../src/core";
+import { OutOfFuel, tally, type IOLog } from "../src/core/run";
 import pi from "../src/styles/pi";
-import { fakeIO, plain } from "./fake";
+import { fakeIO, plain, run } from "./fake";
 
-const inc: Step = async (s) => ({ ...s, turn: s.turn + 1 });
-
-test("pipe / when / branch compose steps", async () => {
-  const io = fakeIO();
-  const s = await pipe(inc, when((s) => s.turn === 1, inc), when((s) => s.turn === 99, inc), branch((s) => String(s.turn), { "2": inc }))(initState("t"), io);
-  expect(s.turn).toBe(3);
-});
-
-test("fuel stops an infinite loop", async () => {
-  const forever: Step = async (s, io) => { await io.llm({ messages: s.messages }); return s; };
-  const io = guard(fakeIO(), { fuel: 5 });
-  await expect(run(loop(forever), "t", io)).rejects.toBeInstanceOf(OutOfFuel);
+test("fuel stops an agent that never stops", async () => {
+  const { io } = fakeIO({ turns: 1e9, fuel: 30 });
+  await expect(run(pi, "loop forever", io)).rejects.toBeInstanceOf(OutOfFuel);
   expect(io.fuelLeft()).toBe(0);
 });
 
-test("replay reproduces a run without touching the world", async () => {
+test("replay reproduces a run without touching the world, with the same stats", async () => {
   const record: IOLog = [];
-  const a = await run(pi, "task", guard(fakeIO({ window: 8000 }), { fuel: 100, record }));
-  const dead = { ...fakeIO({ window: 8000 }), llm: () => { throw new Error("live llm"); }, tool: () => { throw new Error("live tool"); } };
-  const b = await run(pi, "task", guard(dead, { fuel: 100, replay: record }));
+  const live = fakeIO({ record });
+  const a = await run(pi, "task", live.io, 8000);
+  const dead = { ...live.world, llm: () => { throw new Error("live llm"); }, tool: () => { throw new Error("live tool"); } };
+  const replay = fakeIO({ world: dead, replay: record });
+  const b = await run(pi, "task", replay.io, 8000);
   expect(plain(b.messages)).toEqual(plain(a.messages));
-  expect(b.turn).toBe(a.turn);
-  expect(a.mem.compactions).toBeGreaterThan(0);
+  expect(b.turns).toBe(a.turns);
+
+  const stats = (events: typeof live.events) => { const t = tally(); events.forEach(t.add); return t.stats; };
+  expect(stats(live.events).compactions.length).toBeGreaterThan(0);
+  expect(plain(stats(replay.events))).toEqual(plain(stats(live.events)));
+  expect(replay.events.filter((e) => e.type === "llm").every((e) => e.type === "llm" && e.replayed)).toBe(true);
 });
 
 test("replay goes live once the program diverges", async () => {
   const record: IOLog = [];
-  await run(pi, "task", guard(fakeIO(), { fuel: 100, record }));
-  const live = fakeIO();
-  await run(pi, "a different task", guard(live, { fuel: 100, replay: record }));
-  expect(live.requests.length).toBeGreaterThan(0);
+  await run(pi, "task", fakeIO({ record }).io);
+  const live = fakeIO({ replay: record });
+  await run(pi, "a different task", live.io);
+  expect(live.world.requests.length).toBeGreaterThan(0);
 });

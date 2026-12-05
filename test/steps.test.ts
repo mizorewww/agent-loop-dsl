@@ -14,7 +14,6 @@ import { piCompact } from "../src/steps/compaction/pi";
 import { codexCompact } from "../src/steps/compaction/codex";
 import { claudeCodeCompact } from "../src/steps/compaction/claude-code";
 import { geminiCompact } from "../src/steps/compaction/gemini";
-import { openhandsCompact } from "../src/steps/compaction/openhands";
 import { direct } from "../src/steps/tools/direct";
 import { assistant, call, fakeIO, history, isSummaryRequest, result, tool, type FakeOptions } from "./fake";
 
@@ -95,7 +94,7 @@ describe("compaction", () => {
 
   const compactors: Record<string, () => Rewrite> = {
     pi: () => piCompact(), codex: () => codexCompact(), "claude-code": () => claudeCodeCompact(),
-    gemini: () => geminiCompact(), openhands: () => openhandsCompact(), truncate: () => truncate(),
+    gemini: () => geminiCompact(), truncate: () => truncate(),
   };
   for (const [name, make] of Object.entries(compactors)) {
     test(`${name}: fires over its threshold, shrinks, never starts with a tool result, asks with tools off`, async () => {

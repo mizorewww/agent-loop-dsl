@@ -7,7 +7,6 @@ import { direct } from "../src/steps/tools/direct";
 import { askInContext, defineCompaction, estimate, keepLastTokens, tokens } from "../src/lib/compaction";
 import { textOf } from "../src/lib/msg";
 import { runTools } from "../src/steps/act/run-tools";
-import { openhandsCompact } from "../src/steps/compaction/openhands";
 import { styles } from "../src/styles";
 import { assistant, call, fakeIO, history, isSummaryRequest, run } from "./fake";
 
@@ -66,7 +65,7 @@ describe("usage-anchored token estimates (non-zero usage.totalTokens)", () => {
     expect(keepLastTokens(r.messages, budget).length).toBe(3);
   });
 
-  for (const name of ["pi", "codex", "openhands", "gemini-cli", "claude-code"]) {
+  for (const name of ["pi", "codex", "gemini-cli", "claude-code"]) {
     test(`${name} compacts and completes with real-looking usage`, async () => {
       const f = fakeIO({ usage: true, turns: 12 });
       const r = await run(styles[name]!, "fix the bug", f.io, 16_000);
@@ -75,21 +74,6 @@ describe("usage-anchored token estimates (non-zero usage.totalTokens)", () => {
       expect(f.compactions().every((e) => e.type === "compaction" && !e.error)).toBe(true);
     });
   }
-});
-
-describe("openhands", () => {
-  test("a previous summary is re-summarized, never kept twice", async () => {
-    const f = fakeIO();
-    const step = openhandsCompact({ maxSize: 12, keepFirst: 4 });
-    const ctx = ctxOf(f, { window: 1_000_000 });
-    let msgs: Messages = await step(await history(8), ctx);
-    const isSummary = (m: Messages[number]) => m.role === "custom" && m.customType === "openhands-summary";
-    expect(msgs.filter(isSummary).length).toBe(1);
-    msgs = await step([...msgs, ...(await history(8)).slice(1)], ctx);
-    expect(msgs.filter(isSummary).length).toBe(1);
-    const second = f.world.requests.at(-1)!;
-    expect(textOf(second.messages[0]!)).toContain("SUMMARY of work so far"); // the old summary was in the input
-  });
 });
 
 describe("replay determinism", () => {

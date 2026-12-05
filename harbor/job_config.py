@@ -13,7 +13,7 @@ OLLAMA_API_KEY / OLLAMA_BASE_URL from the env of the `harbor run` process.
 import argparse
 import json
 
-STYLES = "pi codex claude-code swe-agent gemini-cli openhands plan-execute".split()
+STYLES = "pi codex claude-code swe-agent gemini-cli plan-execute".split()
 
 p = argparse.ArgumentParser()
 p.add_argument("--job-name", required=True)

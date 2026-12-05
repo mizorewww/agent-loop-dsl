@@ -10,12 +10,13 @@
 import { runToolCall, type AgentTool } from "@earendil-works/pi-agent-core";
 import {
   calculateCost, contentText, createProvider, envApiKeyAuth, isContextOverflow, retryAssistantCall,
-  type Api, type Model, type Models, type MutableModels, type RetryCallbacks, type RetryPolicy, type ToolResultMessage,
+  type Api, type Model, type Models, type ModelThinkingLevel, type MutableModels, type RetryCallbacks, type RetryPolicy,
+  type ToolResultMessage,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { convertToLlm, createCodingTools, createReadTool } from "@earendil-works/pi-coding-agent";
-import type { World } from "./core/types";
+import type { LLMOptions, World } from "./core/types";
 
 export const DEFAULT_RETRY: RetryPolicy = { enabled: true, maxRetries: 4, baseDelayMs: 2000 };
 
@@ -33,8 +34,11 @@ export function resolveModel(spec: string, o: { baseUrl: string; contextWindow?:
   }
   const id = slash > 0 ? spec.slice(slash + 1) : spec;
   const model: Model<"openai-completions"> = {
-    id, name: id, api: "openai-completions", provider: "ollama", baseUrl: o.baseUrl, input: ["text"], reasoning: false,
-    contextWindow: o.contextWindow ?? 1_048_576, maxTokens: o.maxTokens ?? 32_768,
+    // Reasoning model: `reasoning` effort is sent as `reasoning_effort`. The map makes pi keep "xhigh"/"max" as they
+    // are instead of clamping them to "high" (FrontierHarness runs with effort max and 131072 output tokens).
+    id, name: id, api: "openai-completions", provider: "ollama", baseUrl: o.baseUrl, input: ["text"], reasoning: true,
+    thinkingLevelMap: { xhigh: "xhigh", max: "max" },
+    contextWindow: o.contextWindow ?? 1_048_576, maxTokens: o.maxTokens ?? 131_072,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
   models.setProvider(createProvider({
@@ -49,6 +53,15 @@ export interface PiWorldOptions {
   retry?: RetryPolicy; onRetry?: RetryCallbacks["onRetryScheduled"];
   /** Per-request HTTP timeout. */
   timeoutMs?: number;
+  /** Thinking level for every model call (agent turns and compaction/summary calls alike); overrides the request's.
+   *  "off" sends no reasoning effort. Undefined keeps the request's own `options.reasoning`. */
+  thinking?: ModelThinkingLevel;
+}
+
+/** Request options with the world's thinking level applied. */
+export function withThinking(options: LLMOptions | undefined, thinking: ModelThinkingLevel | undefined): LLMOptions {
+  if (thinking === undefined) return { ...options };
+  return { ...options, reasoning: thinking === "off" ? undefined : thinking };
 }
 
 export function piWorld(o: PiWorldOptions): World {
@@ -62,7 +75,7 @@ export function piWorld(o: PiWorldOptions): World {
     async llm(req, signal) {
       const context = { systemPrompt: req.system, messages: convertToLlm(req.messages), tools: req.tools ? tools : undefined };
       const reply = await retryAssistantCall(
-        () => o.models.completeSimple(o.model, context, { ...req.options, signal, timeoutMs: o.timeoutMs, maxRetries: 0 }),
+        () => o.models.completeSimple(o.model, context, { ...withThinking(req.options, o.thinking), signal, timeoutMs: o.timeoutMs, maxRetries: 0 }),
         o.retry ?? DEFAULT_RETRY, signal, { onRetryScheduled: o.onRetry });
       if (reply.stopReason === "aborted") throw signal?.reason ?? new Error("model call aborted");
       if (reply.stopReason === "error" && !isContextOverflow(reply, o.model.contextWindow)) throw new Error(`model error: ${reply.errorMessage}`);

@@ -12,14 +12,15 @@ import { toolCalls, user } from "./lib/msg";
 import { piWorld, resolveModel } from "./pi";
 
 const USAGE = `dslh --style <${Object.keys(dsl.styles).join("|")}> | --program <file.ts>
-     --instruction <file> [--model glm-5.3-flash | provider/id] [--window 131072] [--fuel 1000]
+     --instruction <file> [--model glm-5.3-flash | provider/id] [--window 131072] [--fuel 3000]
+     [--thinking off|minimal|low|medium|high|xhigh|max (default max)]
      [--log <dir>] [--cwd <dir>] [--base-url URL] [--timeout-ms N] [--record <file>] [--replay <file>]`;
 
 const { values: a } = parseArgs({
   options: {
     style: { type: "string" }, program: { type: "string" }, instruction: { type: "string" },
     model: { type: "string", default: "glm-5.3-flash" }, window: { type: "string", default: "131072" },
-    fuel: { type: "string", default: "1000" }, log: { type: "string" }, cwd: { type: "string" },
+    fuel: { type: "string", default: "3000" }, thinking: { type: "string", default: "max" }, log: { type: "string" }, cwd: { type: "string" },
     "base-url": { type: "string" }, "timeout-ms": { type: "string" },
     record: { type: "string" }, replay: { type: "string" }, help: { type: "boolean" },
   },
@@ -43,6 +44,9 @@ const logDir = a.log ? resolve(a.log) : undefined;
 if (logDir) mkdirSync(logDir, { recursive: true });
 const cwd = resolve(a.cwd ?? process.cwd());
 const window = Number(a.window), fuel = Number(a.fuel);
+const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const thinking = a.thinking as (typeof THINKING)[number];
+if (!THINKING.includes(thinking)) { console.error(`--thinking must be one of ${THINKING.join("|")}`); process.exit(64); }
 const { add, stats } = tally();
 
 function log(event: string, data: Record<string, unknown>, brief: string) {
@@ -91,7 +95,7 @@ try {
   const baseUrl = a["base-url"] ?? process.env.OLLAMA_BASE_URL ?? process.env.OPENAI_BASE_URL ?? "https://ollama.com/v1";
   const { models, model } = resolveModel(a.model!, { baseUrl });
   const world = piWorld({
-    models, model, cwd, timeoutMs: a["timeout-ms"] ? Number(a["timeout-ms"]) : undefined,
+    models, model, cwd, thinking, timeoutMs: a["timeout-ms"] ? Number(a["timeout-ms"]) : undefined,
     onRetry: (attempt, max, delayMs, err) => log("retry", { attempt, max, delayMs, error: err.slice(0, 300) }, `${attempt}/${max} in ${delayMs}ms: ${err.slice(0, 120)}`),
   });
   io = guard(world, { fuel, record, replay, emit: onEvent });
@@ -101,7 +105,7 @@ try {
     session = SessionManager.create(cwd, `${logDir}/session`);
     transcript((s) => s.appendMessage(user(task) as Parameters<SessionManager["appendMessage"]>[0]));
   }
-  log("start", { style: a.style ?? a.program, model: `${model.provider}/${model.id}`, window, fuel, cwd }, `${a.style ?? a.program} ${model.provider}/${model.id} window=${window}`);
+  log("start", { style: a.style ?? a.program, model: `${model.provider}/${model.id}`, window, fuel, thinking, cwd }, `${a.style ?? a.program} ${model.provider}/${model.id} window=${window} thinking=${thinking}`);
   result = await main(task, { io, window, signal: controller.signal });
   exit = result.reason; code = 0;
 } catch (e) {
@@ -111,7 +115,7 @@ try {
   log("error", { error }, error);
 } finally {
   const summary = {
-    style: a.style ?? a.program, model: a.model, window, exit, error, durationMs: Date.now() - t0,
+    style: a.style ?? a.program, model: a.model, window, thinking, exit, error, durationMs: Date.now() - t0,
     turns: result?.turns ?? null, fuelUsed: io ? fuel - io.fuelLeft() : 0,
     finalContextTokens: result ? tokens(result.messages) : null,
     llmCalls: stats.llmCalls, toolCalls: stats.toolCalls, toolErrors: stats.toolErrors, fileReads: stats.fileReads,

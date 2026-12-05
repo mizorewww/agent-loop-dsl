@@ -39,7 +39,7 @@ Results go to `jobs/<job-name>/`. `result.json` holds the mean reward. Each tria
 ```bash
 set -a; source .env; set +a
 PYTHONPATH=harbor harbor run -d frontier-harness-eval/frontier-harness-eval@v1.1.0 -e docker \
-  -a dslh_agent:Dslh -m glm-5.3-flash --ak style=pi --ak window=131072 [--ak fuel=1000] \
+  -a dslh_agent:Dslh -m glm-5.3-flash --ak style=pi --ak window=131072 [--ak fuel=3000] [--ak thinking=max] \
   -i 'terminal-bench/regex-log' -k 1 -n 2 -o jobs -y
 ```
 

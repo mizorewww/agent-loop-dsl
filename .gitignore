@@ -6,3 +6,4 @@ runs/
 *.log
 .DS_Store
 logs/
+*.bun-build

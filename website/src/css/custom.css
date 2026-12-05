@@ -1,3 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap');
+
 :root {
   --ifm-color-primary: #0369a1;
   --ifm-color-primary-dark: #035f91;
@@ -7,9 +9,35 @@
   --ifm-color-primary-lighter: #0479b9;
   --ifm-color-primary-lightest: #0489d1;
   --ifm-code-font-size: 92%;
-  --ifm-font-family-base: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+  --ifm-font-family-base: Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --ifm-font-family-monospace: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --docusaurus-highlighted-code-line-bg: rgba(3, 105, 161, 0.1);
+
+  /* home page */
+  --home-bg: #ffffff;
+  --home-fg: #0a0a0a;
+  --home-muted: #52525b;
+  --home-faint: #71717a;
+  --home-border: #e4e4e7;
+  --home-border-strong: #d4d4d8;
+  --home-subtle: #f4f4f5;
+  --home-glow: rgba(3, 105, 161, 0.07);
+  --home-view-bg: #e0f2fe;
+  --home-view-fg: #075985;
+  --home-remember-bg: #fef3c7;
+  --home-remember-fg: #92400e;
+  --home-status: #16a34a;
+  --home-status-ring: rgba(22, 163, 74, 0.15);
+  --hc-bg: #fafafa;
+  --hc-fg: #18181b;
+  --hc-comment: #71717a;
+  --hc-keyword: #c2185b;
+  --hc-string: #15803d;
+  --hc-function: #6d28d9;
+  --hc-number: #0369a1;
+  --hc-type: #b45309;
+  --hc-punct: #52525b;
 }
 
 [data-theme='dark'] {
@@ -21,6 +49,30 @@
   --ifm-color-primary-lighter: #65cefa;
   --ifm-color-primary-lightest: #92dcfb;
   --docusaurus-highlighted-code-line-bg: rgba(56, 189, 248, 0.16);
+
+  --home-bg: #1b1b1d;
+  --home-fg: #fafafa;
+  --home-muted: #a1a1aa;
+  --home-faint: #8b8b94;
+  --home-border: #2e2e33;
+  --home-border-strong: #3f3f46;
+  --home-subtle: #222226;
+  --home-glow: rgba(56, 189, 248, 0.08);
+  --home-view-bg: rgba(56, 189, 248, 0.14);
+  --home-view-fg: #7dd3fc;
+  --home-remember-bg: rgba(251, 191, 36, 0.14);
+  --home-remember-fg: #fcd34d;
+  --home-status: #4ade80;
+  --home-status-ring: rgba(74, 222, 128, 0.15);
+  --hc-bg: #141416;
+  --hc-fg: #e4e4e7;
+  --hc-comment: #8b8b94;
+  --hc-keyword: #f472b6;
+  --hc-string: #86efac;
+  --hc-function: #c4b5fd;
+  --hc-number: #7dd3fc;
+  --hc-type: #fcd34d;
+  --hc-punct: #a1a1aa;
 }
 
 .markdown p,
@@ -31,4 +83,8 @@
 .markdown table {
   display: table;
   width: 100%;
+}
+
+.footer--dark {
+  --ifm-footer-background-color: #18181b;
 }

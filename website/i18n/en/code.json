@@ -3,7 +3,7 @@
     "message": "Get started"
   },
   "homepage.hero.lede": {
-    "message": "A TypeScript DSL on pi-sdk. Compaction is a loop step."
+    "message": "Compose Codex-, Claude Code- and SWE-agent-style agents in a few lines of TypeScript, and compare them under the same conditions."
   },
   "homepage.hero.title": {
     "message": "Write the agent loop{br}as a program"
@@ -27,7 +27,7 @@
     "message": "Quickstart"
   },
   "homepage.meta.description": {
-    "message": "A TypeScript DSL on pi-sdk. Compaction is a loop step."
+    "message": "Compose Codex-, Claude Code- and SWE-agent-style agents in a few lines of TypeScript, and compare them under the same conditions."
   },
   "homepage.meta.title": {
     "message": "Write the agent loop as a program"

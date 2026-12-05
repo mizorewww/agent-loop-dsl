@@ -87,7 +87,7 @@ export default function Home(): ReactNode {
       title={translate({id: 'homepage.meta.title', message: '把 agent loop 写成程序'})}
       description={translate({
         id: 'homepage.meta.description',
-        message: '基于 pi-sdk 的 TypeScript DSL，compaction 是 loop 的一步。',
+        message: '用几行 TypeScript 组合出 Codex、Claude Code、SWE-agent 式的 agent，并在相同条件下比较。',
       })}>
       <main className={styles.home}>
         <header className={styles.hero}>
@@ -95,7 +95,7 @@ export default function Home(): ReactNode {
             <Translate id="homepage.hero.title" values={{br: <br />}}>{'把 agent loop{br}写成程序'}</Translate>
           </Heading>
           <p className={styles.lede}>
-            <Translate id="homepage.hero.lede">基于 pi-sdk 的 TypeScript DSL，compaction 是 loop 的一步。</Translate>
+            <Translate id="homepage.hero.lede">用几行 TypeScript 组合出 Codex、Claude Code、SWE-agent 式的 agent，并在相同条件下比较。</Translate>
           </p>
           <div className={styles.ctas}>
             <Link className={clsx(styles.button, styles.buttonPrimary)} to="/docs/intro">

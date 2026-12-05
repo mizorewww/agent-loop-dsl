@@ -7,3 +7,4 @@ runs/
 .DS_Store
 logs/
 *.bun-build
+__pycache__/

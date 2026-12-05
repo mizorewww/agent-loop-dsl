@@ -3,16 +3,21 @@ import type { Event, IO, ToolResultMessage, World } from "./types";
 
 export class OutOfFuel extends Error {}
 
-/** `nested`: for a script, how many tool calls it made (they follow it in the log). */
-export type IOLog = { kind: "llm" | "tool" | "read" | "script"; req: unknown; res: unknown; nested?: number }[];
+/** `nested`: for a script, how many tool calls it made (they follow it in the log). `done`: the call finished (an entry
+ *  without it was cut off by an abort or error; a replay does not serve it). */
+export type IOLog = { kind: "llm" | "tool" | "read" | "script"; req: unknown; res: unknown; nested?: number; done?: boolean }[];
 
 /** Requests are compared without timestamps, so a replay matches a run made at another time. */
 const key = (x: unknown) => JSON.stringify(x, (k, v) => (k === "timestamp" ? undefined : v));
 
+/** A finished entry. Logs from before `done` existed: anything but a read must have a result. */
+const finished = (e: IOLog[number]) => e.done ?? (e.kind === "read" || e.res !== undefined);
+
 /**
  * Wrap the world with fuel, recording, replay and typed events.
  * - Every call burns one unit of fuel, so every program terminates.
- * - A replay serves recorded results while requests match, then goes live.
+ * - A replay serves recorded results while requests match, then goes live. Unfinished entries (from a run cut off
+ *   mid-call) never match.
  * - Each call reserves its log slot when it starts, so parallel tool calls replay in a stable order.
  * - llm/tool/read/script events are emitted for live and replayed calls alike, so stats match.
  * - A script (codemode) is one recorded step followed by its nested tool calls. A replay does not run the script again
@@ -22,22 +27,33 @@ const key = (x: unknown) => JSON.stringify(x, (k, v) => (k === "timestamp" ? und
 export function guard(world: World, o: { fuel: number; emit?: (e: Event) => void; record?: IOLog; replay?: IOLog }) {
   let fuel = o.fuel, cursor = 0, replaying = !!o.replay;
   const emit = o.emit ?? (() => {});
-  const burn = () => { if (--fuel < 0) throw new OutOfFuel(`fuel exhausted (${o.fuel})`); };
   /** Running scripts: id -> nested calls so far. */
   const scripts = new Map<string, number>();
 
-  async function call<T>(kind: IOLog[number]["kind"], req: unknown, live: () => Promise<T>): Promise<{ res: T; replayed: boolean }> {
-    burn();
-    const entry = { kind, req, res: undefined as unknown };
+  /** Burn one unit of fuel and reserve the call's log slot. */
+  function reserve(kind: IOLog[number]["kind"], req: unknown): IOLog[number] {
+    if (--fuel < 0) throw new OutOfFuel(`fuel exhausted (${o.fuel})`);
+    const entry: IOLog[number] = { kind, req, res: undefined, done: false };
     o.record?.push(entry);
-    const recorded = replaying ? o.replay![cursor] : undefined;
-    if (recorded && recorded.kind === kind && key(recorded.req) === key(req)) {
+    return entry;
+  }
+  /** The next replay entry, if it is a finished call of this kind and request. */
+  function next(kind: IOLog[number]["kind"], req: unknown): IOLog[number] | undefined {
+    const r = replaying ? o.replay![cursor] : undefined;
+    return r && r.kind === kind && key(r.req) === key(req) && finished(r) ? r : undefined;
+  }
+
+  async function call<T>(kind: IOLog[number]["kind"], req: unknown, live: () => Promise<T>, parent?: string): Promise<{ res: T; replayed: boolean }> {
+    const entry = reserve(kind, req);
+    if (parent && scripts.has(parent)) scripts.set(parent, scripts.get(parent)! + 1); // only once the slot exists
+    const recorded = next(kind, req);
+    if (recorded) {
       cursor++;
-      entry.res = recorded.res;
+      entry.res = recorded.res; entry.done = true;
       return { res: recorded.res as T, replayed: true };
     }
     replaying = false;
-    entry.res = await live();
+    entry.res = await live(); entry.done = true;
     return { res: entry.res as T, replayed: false };
   }
 
@@ -52,35 +68,32 @@ export function guard(world: World, o: { fuel: number; emit?: (e: Event) => void
       return res;
     },
     async tool(c, ctx, signal) {
-      if (ctx.parent && scripts.has(ctx.parent)) scripts.set(ctx.parent, scripts.get(ctx.parent)! + 1);
-      const { res, replayed } = await call("tool", c, () => world.tool(c, ctx, signal));
+      const { res, replayed } = await call("tool", c, () => world.tool(c, ctx, signal), ctx.parent);
       emit({ type: "tool", call: c, res, replayed, ...(ctx.parent ? { parent: ctx.parent } : {}) });
       return res;
     },
     async script(c, run) {
-      burn();
-      const entry: IOLog[number] = { kind: "script", req: c, res: undefined, nested: 0 };
-      o.record?.push(entry);
-      const recorded = replaying ? o.replay![cursor] : undefined;
+      const entry = reserve("script", c);
+      entry.nested = 0;
+      const recorded = next("script", c);
       const n = recorded?.nested ?? 0;
       const nested = o.replay?.slice(cursor + 1, cursor + 1 + n) ?? [];
-      const matched = recorded?.kind === "script" && key(recorded.req) === key(c) && nested.length === n
-        && nested.every((e) => e.kind === "tool" && (e.req as { id?: string }).id?.startsWith(`${c.id}/`));
-      if (matched) {
+      if (recorded && nested.length === n
+        && nested.every((e) => e.kind === "tool" && finished(e) && (e.req as { id?: string }).id?.startsWith(`${c.id}/`))) {
         cursor += 1 + n;
         for (const e of nested) {
-          burn();
-          o.record?.push({ kind: "tool", req: e.req, res: e.res });
+          const slot = reserve("tool", e.req);
+          slot.res = e.res; slot.done = true;
           emit({ type: "tool", call: e.req as never, res: e.res as never, replayed: true, parent: c.id });
         }
-        entry.res = recorded!.res; entry.nested = n;
+        entry.res = recorded.res; entry.nested = n; entry.done = true;
         emit({ type: "script", call: c, res: entry.res as ToolResultMessage, replayed: true });
         return entry.res as ToolResultMessage;
       }
       replaying = false;
       scripts.set(c.id, 0);
       try {
-        entry.res = await run();
+        entry.res = await run(); entry.done = true;
       } finally {
         entry.nested = scripts.get(c.id)!;
         scripts.delete(c.id);

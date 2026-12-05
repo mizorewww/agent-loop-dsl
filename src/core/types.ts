@@ -77,8 +77,9 @@ export interface Ctx {
   context?: Messages;
   /** The run's task message (pinned by `bounded`, even after a compaction replaced it in the history). */
   task?: AgentMessage;
-  /** Set by `bounded` around its rewrite: `defineCompaction` marks it when it fires. */
-  attempt?: { fired: boolean };
+  /** Set by `bounded` around its rewrite: a `defineCompaction` inside marks `declared` when it runs and `fired` when
+   *  its trigger holds. */
+  attempt?: { declared: boolean; fired: boolean };
   /** The last request overflowed the real context window: compactions fire regardless of `when`. */
   overflow?: boolean;
   signal?: AbortSignal;

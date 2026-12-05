@@ -170,6 +170,7 @@ def load_trial(d: Path) -> dict | None:
         "output": es["output"], "cost": es["cost"], "comp_cost": es["comp_cost"],
         "peak_context": es["peak"], "retries": es["retries"],
         **contract_cols(summary),
+        **codemode_cols(summary),
         "agent_sec": secs(r.get("agent_execution")), "verifier_sec": secs(r.get("verifier")),
     }
 
@@ -216,6 +217,27 @@ def mean(xs):
     return st.fmean(xs) if xs else float("nan")
 
 
+def total(xs: list) -> float:
+    """Sum over the trials that report the value; NaN (shown as –) when none do (runs from before the field)."""
+    xs = [x for x in xs if x == x]
+    return sum(xs) if xs else float("nan")
+
+
+def fmt_n(v) -> str:
+    return "–" if v != v else str(int(v))
+
+
+def codemode_cols(summary: dict | None) -> dict:
+    """Tool calls and codemode counts from summary.json (NaN when absent)."""
+    nan = float("nan")
+    s = summary or {}
+    c = s.get("codemode") or {}
+    ratio = c.get("outputToNestedRatio")
+    return {"tool_calls": s.get("toolCalls", nan), "scripts": c.get("scripts", nan),
+            "nested_calls": c.get("nestedCalls", nan),
+            "output_to_nested_ratio": ratio if ratio is not None else nan}
+
+
 def contract_cols(summary: dict | None) -> dict:
     """Compaction contracts from summary.json (absent in older runs: NaN)."""
     c = (summary or {}).get("contracts")
@@ -259,9 +281,14 @@ def per_style(sel: list[dict]) -> list[dict]:
             "trials_with_compaction": sum(1 for r in sc if r["compactions"] > 0),
             "compactions_failed": sum(r["compactions_failed"] for r in sc),
             "projections_mean": mean([r["projections"] for r in sc]),
-            "no_shrink_total": sum(r["no_shrink"] for r in sc if r["no_shrink"] == r["no_shrink"]),
-            "thrash_total": sum(r["thrash"] for r in sc if r["thrash"] == r["thrash"]),
-            "bounded_fallbacks_total": sum(r["bounded_fallbacks"] for r in sc if r["bounded_fallbacks"] == r["bounded_fallbacks"]),
+            "no_shrink_total": total([r["no_shrink"] for r in sc]),
+            "thrash_total": total([r["thrash"] for r in sc]),
+            "bounded_fallbacks_total": total([r["bounded_fallbacks"] for r in sc]),
+            "tool_calls_mean": mean([r["tool_calls"] for r in sc if r["tool_calls"] == r["tool_calls"]]),
+            "scripts_mean": mean([r["scripts"] for r in sc if r["scripts"] == r["scripts"]]),
+            "nested_calls_mean": mean([r["nested_calls"] for r in sc if r["nested_calls"] == r["nested_calls"]]),
+            "output_to_nested_ratio_mean": mean([r["output_to_nested_ratio"] for r in sc
+                                                 if r["output_to_nested_ratio"] == r["output_to_nested_ratio"]]),
             "post_frac_mean": mean([r["post_frac_mean"] for r in sc if r["post_frac_mean"] == r["post_frac_mean"]]),
             "comp_cost_share": (sum(r["comp_cost"] for r in sc) / total_cost) if total_cost else float("nan"),
             "peak_ctx_median": med([r["peak_context"] for r in sc]),
@@ -302,7 +329,7 @@ def markdown(stats: list[dict]) -> str:
             f"| {fmt(s['compactions_mean'])} ({s['trials_with_compaction']}) | {fmt(s['comp_cost_share'], 'pct')} "
             f"| {fmt(float(s['peak_ctx_median']), 'k')} / {fmt(float(s['peak_ctx_max']), 'k')} "
             f"| {s['exit_completed']}/{s['exit_out_of_fuel']}/{s['exit_context_overflow']}/{s['exit_timeout']}/{s['exit_error']} "
-            f"| {s['no_shrink_total']} / {s['thrash_total']} / {s['bounded_fallbacks_total']} | {fmt(s['post_frac_mean'], 'pct')} "
+            f"| {fmt_n(s['no_shrink_total'])} / {fmt_n(s['thrash_total'])} / {fmt_n(s['bounded_fallbacks_total'])} | {fmt(s['post_frac_mean'], 'pct')} "
             f"| {fmt(s['agent_sec_median'] / 60 if s['agent_sec_median'] == s['agent_sec_median'] else float('nan'))} |")
     return "\n".join(lines) + "\n"
 
@@ -347,7 +374,7 @@ def main():
 
     # task x style matrix (1 pass / 0 fail / blank infra); attempts averaged
     cols = sorted({(r["style"], r["window"]) for r in sel},
-                  key=lambda k: (k[1], STYLES.index(k[0].split("+")[0]) if k[0].split("+")[0] in STYLES else 99))
+                  key=lambda k: (k[1], STYLES.index(k[0].split("+")[0]) if k[0].split("+")[0] in STYLES else 99, k[0]))
     cell = defaultdict(list)
     for r in sc:
         cell[(r["task"], r["style"], r["window"])].append(1.0 if r["reward"] >= 1.0 else 0.0)

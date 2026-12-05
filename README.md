@@ -51,11 +51,11 @@ A violation emits a `compaction-violation` event and changes nothing. Faithful s
 
 `bounded(r, { limit })` (`steps/compaction/bounded.ts`) is opt-in. When `r` compacts to more than `limit` (a fraction of the window, or tokens), it applies a deterministic fallback. "Compacts" means `r` changed the messages, a `defineCompaction` inside it fired, `r` threw, or the context overflowed. The fallback keeps the run's task (pinned even after an earlier summary replaced it), a note, and the newest messages that fit. If not even the newest turn fits, that turn is kept with its tool outputs cut to fit.
 
-Proposition: if messages([task, note]) + overhead ≤ limit, then every compaction through `bounded(r)` yields messages(out) + overhead ≤ limit, for any `r`, including failing or throwing ones. Tokens are pi's estimate, and the bound covers only turns where `r` compacts. When the task alone is too big, the fallback event says `exceeded: true`.
+Proposition: if messages([task, note]) + overhead ≤ limit, then every compaction through `bounded(r)` yields messages(out) + overhead ≤ limit, for any `r`, including failing or throwing ones. Tokens are pi's estimate, and the bound covers only turns where `r` compacts. When messages([task, note]) + overhead > limit, the fallback event says `exceeded: true`. The fallback starts from `r`'s input, not its over-limit output, so it keeps the newest real turns. It runs only when a `defineCompaction` inside `r` fired, `r` threw, or the context overflowed. A raw `r` without any `defineCompaction` also triggers it by changing the messages. A non-compaction step in the same chain, such as plan-execute's error nudge, never does.
 
 `--bounded <limit>` wraps any style's `remember` this way. A style with no `remember` step, such as swe-agent, is unaffected.
 
-LLM summaries take an optional `maxTokens` (`summarize`, `askInContext`, and the codex, claude-code and gemini steps). The cap applies to the visible text. With a reasoning model, the request allows maxTokens + 32768 output tokens, because reasoning and answer share `max_tokens` on OpenAI-compatible APIs. pi's own `compact()` uses its own limits.
+LLM summaries take an optional `maxTokens` (`summarize`, `askInContext`, and the codex, claude-code and gemini steps). The cap applies to the visible text. When the world reasons (a reasoning model and `--thinking` other than `off`), the request allows maxTokens + 32768 output tokens, clamped to the model's `maxTokens`, because reasoning and answer share `max_tokens` on OpenAI-compatible APIs. pi's own `compact()` uses its own limits.
 
 `agent(spec)` has coding-agent defaults: a system prompt, `llm`, pi tool execution, and stop-when-no-tool-calls. So a style states only what differs from those defaults:
 
@@ -66,7 +66,7 @@ export default agent({ remember: codexCompact({ threshold: 0.9 }) });
 
 - Roles take arrays, for example `view: [maskObservations({ keepLast: 8 }), showPlan(() => plan)]`.
 - `agent(() => spec)` keeps per-run state in closures (see `styles/plan-execute.ts`).
-- `agent()` returns a `Program = (task, { io, window, signal }) => Promise<Result>`. Programs compose: a program can call another program with the same `io`.
+- `agent()` returns a `Program = (task, { io, window?, tools?, remember?, signal? }) => Promise<Result>`. `tools` overrides the style's tool exposure (`--tools`), and `remember` wraps its remember step (`--bounded`). Programs compose: a program can call another program with the same `io`.
 
 ### Tool exposure and code mode
 
@@ -85,7 +85,7 @@ The model writes JavaScript that calls `await tools.<name>(args)` inside pi-code
 
 Every nested call is an ordinary `io.tool` call with id `<codemode id>/<n>`, so it burns fuel and is recorded. The whole script is one `io.script` step. A replay does not run the script again, because its timing, `Date.now()` and `Math.random()` could differ. It serves the recorded nested calls, burning the same fuel and emitting the same events, then the recorded result.
 
-Running out of fuel stops the sandbox at once. A script returns only after every nested call it started has settled.
+A script runs for at most 10 minutes; its `timeout_ms` option can only lower that. Running out of fuel stops the sandbox at once. A script returns only after every nested call it started has settled.
 
 A codemode call is a normal toolCall/toolResult pair, so masking and cut points need no changes. The pi and claude-code compactions also find literal `path: "…"` arguments inside scripts; computed paths are not seen.
 
@@ -98,7 +98,7 @@ Differences from pi's codemode tool:
 
 Safety comes from capabilities:
 
-- A program reaches the world only through `io`: `llm`, `tool` and `readFile`.
+- A program reaches the world only through `io`: `llm`, `tool`, `readFile`, and `script` (a codemode script around its nested `tool` calls).
 - Every io call burns fuel, so every program terminates.
 - Every io call is recorded and can be replayed. A replay serves recorded results until the program diverges.
 - io calls emit typed `llm`/`tool`/`script`/`read` events, live and replayed alike, so a replay reports the same stats as the live run.

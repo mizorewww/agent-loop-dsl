@@ -28,7 +28,8 @@ harbor view jobs                           # browse results in a web UI
 ```
 
 Knobs (env): `MODEL` (default `glm-5.3-flash`), `STYLE`/`STYLES`, `WINDOW`/`WINDOWS` (default grid: 131072 65536 1048576),
-`FUEL`, `ATTEMPTS` (`-k`), `CONCURRENCY` (`-n`), `TASKS` (space-separated globs), `N_TASKS` (`-l`), `JOBS_DIR`
+`FUEL`, `TOOLS` (`direct|codemode-on|codemode-only`, default: the style's), `BOUNDED` (`--bounded` limit; default: faithful),
+`ATTEMPTS` (`-k`), `CONCURRENCY` (`-n`), `TASKS` (space-separated globs), `N_TASKS` (`-l`), `JOBS_DIR`
 (default `<repo>/jobs`, gitignored), `EXTRA` (extra harbor flags).
 
 Results go to `jobs/<job-name>/`. `result.json` holds the mean reward. Each trial gets `<task>__<id>/`, which holds `result.json`,
@@ -39,7 +40,7 @@ Results go to `jobs/<job-name>/`. `result.json` holds the mean reward. Each tria
 ```bash
 set -a; source .env; set +a
 PYTHONPATH=harbor harbor run -d frontier-harness-eval/frontier-harness-eval@v1.1.0 -e docker \
-  -a dslh_agent:Dslh -m glm-5.3-flash --ak style=pi --ak window=131072 [--ak fuel=3000] [--ak thinking=max] \
+  -a dslh_agent:Dslh -m glm-5.3-flash --ak style=pi --ak window=131072 [--ak fuel=3000] [--ak thinking=max] [--ak tools=codemode-only] [--ak bounded=0.6] \
   -i 'terminal-bench/regex-log' -k 1 -n 2 -o jobs -y
 ```
 

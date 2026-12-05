@@ -24,7 +24,8 @@ export const messageTokens = (msgs: Messages): number => convertToLlm(msgs).redu
  *  the tool declarations and the provider tokenizer's difference from the estimate. 0 when unanchored. */
 export const overhead = (msgs: Messages): number => Math.max(0, tokens(msgs) - messageTokens(msgs));
 
-/** Size of messages on their own (pi's per-message estimate; never anchored on a reply's whole-request usage). */
+/** Size of messages on their own with pi-coding-agent's per-message estimate (chars / 4, the scale of `findCutPoint`,
+ *  `splitByTokens` and `keepLastTokens`); `messageTokens` uses pi-ai's chars / 3.5, the scale of `tokens`. */
 export const estimate = (msgs: Messages): number => msgs.reduce((n, m) => n + estimateTokens(m), 0);
 
 /** Trigger: the messages take more than `fraction` of the context window. */
@@ -64,6 +65,7 @@ export interface CompactionSpec {
  */
 export function defineCompaction(c: CompactionSpec): Rewrite {
   return async (msgs, ctx) => {
+    if (ctx.attempt) ctx.attempt.declared = true;
     if (!(ctx.overflow && ctx.phase === "remember") && !c.when(msgs, ctx)) return msgs;
     if (ctx.attempt) ctx.attempt.fired = true;
     const phase = ctx.phase ?? "remember", before = tokens(msgs);

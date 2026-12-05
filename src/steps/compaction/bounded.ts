@@ -54,8 +54,11 @@ function newestTurnCut(head: Messages, rest: Messages, limit: number): Messages 
 /**
  * `bounded(r, { limit, fallback })`: run `r`; if it compacted and the result is over `limit` (a fraction of the window
  * if ≤ 1, else tokens), replace the result by `fallback(pinned, rest, limit − overhead)` and emit `bounded-fallback`.
- * "r compacted" means: it changed the messages, a `defineCompaction` inside it fired (even if it then failed or found
- * no cut point), r threw (anything but fuel/abort), or the context overflowed.
+ * "r compacted" means: a `defineCompaction` inside r fired (even if it then failed or found no cut point), r threw
+ * (anything but fuel/abort), the context overflowed, or, only for an r without any `defineCompaction`, r changed the
+ * messages. So a non-compaction step chained with compactions (plan-execute's reflectOnErrors nudge) never triggers
+ * the fallback. `rest` is r's input minus the task: the fallback keeps the newest real turns, not r's (over-limit)
+ * output, which for codex or claude-code is only a summary.
  *
  * Measure: size(m) = messageTokens(m) + overhead(input), where overhead is what the last reply's provider usage adds
  * beyond the messages (system prompt, tool declarations, tokenizer difference; 0 without usage). This is what
@@ -75,7 +78,7 @@ function newestTurnCut(head: Messages, rest: Messages, limit: number): Messages 
 export function bounded(r: Rewrite, o: { limit: number; fallback?: Fallback; name?: string }): Rewrite {
   const fallback = o.fallback ?? keepNewest;
   return async (msgs, ctx) => {
-    const attempt = { fired: false };
+    const attempt = { declared: false, fired: false };
     let out: Messages, threw = false;
     try {
       out = await r(msgs, { ...ctx, attempt });
@@ -83,14 +86,15 @@ export function bounded(r: Rewrite, o: { limit: number; fallback?: Fallback; nam
       if (e instanceof OutOfFuel || ctx.signal?.aborted) throw e;
       out = msgs; threw = true;
     }
-    if (out === msgs && !attempt.fired && !threw && !ctx.overflow) return out;
+    const changedRaw = out !== msgs && !attempt.declared;
+    if (!attempt.fired && !threw && !ctx.overflow && !changedRaw) return out;
     const limit = o.limit <= 1 ? o.limit * ctx.window : o.limit;
     const extra = overhead(msgs);
     const before = messageTokens(out) + extra;
     if (before <= limit) return out;
     const task = ctx.task ?? msgs.find((m) => m.role === "user");
     const pinned = task ? [task] : [];
-    const rest = out.filter((m) => m !== task && !(m.role === "custom" && m.customType === NOTE));
+    const rest = msgs.filter((m) => m !== task && !(m.role === "custom" && m.customType === NOTE));
     const fixed = fallback(pinned, rest, limit - extra, ctx);
     const after = messageTokens(fixed) + extra;
     ctx.io.emit({

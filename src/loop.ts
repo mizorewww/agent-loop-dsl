@@ -1,6 +1,6 @@
 import { isContextOverflow } from "@earendil-works/pi-ai";
 import type { Act, Ctx, Messages, Result, Rewrite, Stop, Think } from "./core/types";
-import { tokens } from "./lib/compaction";
+import { messageTokens } from "./lib/compaction";
 
 export interface Roles { view: Rewrite; think: Think; act: Act; stop: Stop; remember: Rewrite }
 
@@ -13,9 +13,10 @@ export async function loop(r: Roles, messages: Messages, ctx: Ctx): Promise<Resu
     const reply = await r.think(context, ctx);
 
     if (isContextOverflow(reply, ctx.io.model.contextWindow)) {
-      // Too big for the real model: compact instead of retrying; give up if that does not shrink or keeps overflowing.
+      // Too big for the real model: compact instead of retrying; give up if that does not shrink (messages measured
+      // alike on both sides, never usage-anchored) or keeps overflowing.
       const compacted = await r.remember(messages, { ...ctx, overflow: true });
-      if (++overflows > 2 || tokens(compacted) >= tokens(messages)) return { messages, turns: turn, reason: "context_overflow" };
+      if (++overflows > 2 || messageTokens(compacted) >= messageTokens(messages)) return { messages, turns: turn, reason: "context_overflow" };
       messages = compacted;
       continue;
     }

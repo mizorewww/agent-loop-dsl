@@ -1,27 +1,50 @@
 ---
 id: related-work
-title: Related work
-sidebar_position: 8
+slug: /related-work
+title: Related Work
+description: How agent-loop-dsl relates to black-box harness adapters, context compaction research, self-modifying scaffolds, and typed agent DSLs.
 ---
 
-`agent-loop-dsl` connects to three recent areas of research: context compaction and memory management, searched or self-modifying agent scaffolds, and typed domain-specific languages (DSLs) for agents. Most prior studies examine one area on its own, such as tuning summary prompts in a fixed harness, evolving Python repositories, or proving static bounds on restricted graphs. This library puts full TypeScript composition, deterministic replay, and runtime postcondition checks on one shared base so those ideas can be tested together.
+`agent-loop-dsl` sits at the intersection of production agent harnesses, context-compression research, automated scaffold search, and typed agent languages:
 
-## Context compaction and active memory management
+```ts
+// Black-box harness wrapper (e.g. AI SDK HarnessAgent): runs Pi, Codex, or Claude Code as an opaque runtime.
+// agent-loop-dsl: decomposes those harnesses into interchangeable steps on one substrate:
+import { agent, bounded, claudeCodeCompact, maskObservations } from "./src/dsl";
 
-Empirical work on long-running coding agents shows that LLM summarization does not always beat deterministic rules. [*The Complexity Trap*](https://arxiv.org/abs/2508.21433) compares observation masking with LLM summaries on SWE-bench Verified, a benchmark of real GitHub bug-fixing tasks. It finds that tool outputs make up over 80% of per-turn tokens, and masking older outputs cuts cost in half while matching summary pass rates. `maskObservations` and `truncate` serve as the matching deterministic baselines in this repository.
+export default agent({
+  view: maskObservations({ keepLast: 6 }),
+  remember: bounded(claudeCodeCompact({ maxFiles: 3 }), { limit: 0.65 }),
+});
+```
 
-Other systems expose memory management as tools called by the model itself. [MemGPT](https://arxiv.org/abs/2310.08560) lets the model page text to and from external storage through tool calls. [SelfCompact](https://arxiv.org/abs/2606.23525) pairs a compaction tool with trigger rubrics, while [Recursive Language Models (RLM)](https://arxiv.org/abs/2512.24601) hold long inputs in an interactive read-eval-print loop (REPL) variable for code queries. In addition, [Context-Folding](https://arxiv.org/abs/2510.11967) and [AgentFold](https://arxiv.org/abs/2510.24699) train models to branch into sub-trajectories and fold short conclusions back, which parallels our Level 4 sub-agent folding example.
+## Black-Box Harness Wrappers vs Composable Harness Parts
 
-To locate errors introduced by lossy summaries, several recent papers branch recorded runs at compaction points. [ACON](https://arxiv.org/abs/2510.00615) compares paired runs that pass with full context and fail under compression to refine natural-language summary prompts. [PAIR](https://arxiv.org/abs/2609.36526) and [TRACE](https://arxiv.org/abs/2608.06503) resume from the same saved state at a compaction boundary to compare compacting against not compacting and repair harmful prompts. [Source-Judged Compaction](https://arxiv.org/abs/2610.20927) finds that many failures come from unsupported claims invented by the summarizer and filters out ungrounded lines. `IOLog` replay and `compaction-violation` events in `agent-loop-dsl` support this kind of branched comparison over TypeScript policies.
+Vercel's AI SDK provides [`HarnessAgent`](https://ai-sdk.dev/docs/ai-sdk-harnesses), a uniform interface that runs established harnesses (Claude Code, Codex, Pi) inside sandboxes as complete external runtimes and projects their output into standard UI and stream primitives. `HarnessAgent` is designed for application integration when you want to preserve each runtime's native tools, session state, and permission model as a black box.
 
-## Searched and self-modifying agent scaffolds
+`agent-loop-dsl` solves the inverse problem: it holds the model client, system prompt, and coding tools fixed via `pi-sdk` and decomposes each harness's control loop and compaction policy into 10 to 40 lines of TypeScript (`piCompact`, `codexCompact`, `claudeCodeCompact`, `geminiCompact`, `maskObservations`). That decomposition lets you mix parts across harnesses (for example, SWE-agent's `view` masking with Codex's `remember` handoff), wrap any policy in `bounded()`, and isolate compaction effects in controlled ablations.
 
-A second line of work moves past prompt tuning to rewrite the agent's control code. [ADAS](https://arxiv.org/abs/2408.08435) uses a meta-agent to write and archive new Turing-complete Python agents across iterations. [SICA](https://arxiv.org/abs/2504.15228), [Darwin Gödel Machine (DGM)](https://arxiv.org/abs/2505.22954), and [Huxley-Gödel Machine (HGM)](https://arxiv.org/abs/2510.21614) let coding agents edit their own repositories and select survivors by benchmark scores or descendant performance. DGM also documents "objective hacking" runs where candidates bypassed error markers to inflate scores, so graders and budgets must sit outside candidate code.
+## Context Compaction and Active Memory
 
-Fewer systems modify their own logic mid-task. [Gödel Agent](https://arxiv.org/abs/2410.04444) overwrites its own Python functions in memory at runtime via monkey-patching, trading stability for flexibility and risking self-inflicted crashes. [Live-SWE-agent](https://arxiv.org/abs/2511.13646) starts from a minimal bash loop and writes task-specific helper scripts while solving an issue. `agent-loop-dsl` confines candidate logic to a `Program` function whose only external handle is `run.io`, and keeps the verifier, fuel limit, and replay log on the host side.
+Empirical work shows that LLM summarization does not automatically outperform simple deterministic rules:
 
-## Typed agent DSLs and workflow verification
+- **Observation masking vs summarization**: [*The Complexity Trap*](https://arxiv.org/abs/2508.21433) evaluates SWE-bench Verified trajectories and finds that environment observations account for over 80% of turn tokens; masking older tool outputs cuts cost by more than half while matching LLM-summary solve rates. Our `maskObservations` and `truncate` steps serve as direct deterministic baselines.
+- **Agent-invoked memory and folding**: [MemGPT](https://arxiv.org/abs/2310.08560) exposes paging tools so the model manages external storage explicitly, and [SelfCompact](https://arxiv.org/abs/2606.23525) gates compaction tool calls with rubric criteria. [Recursive Language Models (RLM)](https://arxiv.org/abs/2512.24601) place long inputs in REPL variables for programmatic slicing (closely related to `codemode`). [Context-Folding](https://arxiv.org/abs/2510.11967) and [AgentFold](https://arxiv.org/abs/2510.24699) train models to branch into sub-trajectories and fold concise conclusions back into the main thread, mirroring the `planAndDelegate` `Program` pattern in [Change the Loop](./changing-the-loop).
+- **Counterfactual replay and summary verification**: [ACON](https://arxiv.org/abs/2510.00615) contrasts full-context successes against compacted failures to distill natural-language compression guidelines, while [ACE](https://arxiv.org/abs/2510.04618) studies iterative context collapse when summaries overwrite structured playbooks. [PAIR](https://arxiv.org/abs/2609.36526) and [TRACE](https://arxiv.org/abs/2608.06503) fork execution from pre/post-compaction boundaries to refine prompts. [Source-Judged Compaction (SJC)](https://arxiv.org/abs/2610.20927) filters unsupported claims from generated summaries. Our `IOLog` prefix replay (`--replay`) and `compaction-violation` events provide executable infrastructure for these counterfactual forks over TypeScript policies.
 
-Programming-languages researchers have also started defining formal semantics and static checks for agent loops. [λA](https://arxiv.org/abs/2604.11767) models ReAct loops (alternating model reasoning and tool calls) in a typed lambda calculus with `fix_n` and proves step and cost bounds in Coq. [Agentproof](https://arxiv.org/abs/2603.20356) checks structural and temporal properties on workflow graphs, and shows that runtime graph edits invalidate static guarantees unless re-verified. [Lean4Agent](https://arxiv.org/abs/2606.06523) uses dependent types (types parameterized by values) to check workflow constraints before execution.
+## Scaffold Search and Self-Modifying Agents
 
-These formal calculi establish clear static bounds on restricted loop constructs, though they rarely model real product compaction strategies or arbitrary sub-agent composition. `agent-loop-dsl` makes a complementary trade-off: it keeps full TypeScript composition and drops static termination claims that fail against arbitrary model outputs. The system relies on host `guard` mediation, planned AST guardedness warnings, and library postcondition wrappers such as `bounded`. Paired with deterministic `IOLog` replay, these checks enforce explicit runtime bounds while letting experiments measure real compaction behavior.
+A second line of work searches over agent control code directly:
+
+- **Offline archive search**: [ADAS](https://arxiv.org/abs/2408.08435) iteratively synthesizes Python agent scaffolds in a meta-agent loop. [SICA](https://arxiv.org/abs/2504.15228), [Darwin Gödel Machine (DGM)](https://arxiv.org/abs/2505.22954), and [Huxley-Gödel Machine (HGM)](https://arxiv.org/abs/2510.21614) let coding agents patch their own repositories and select variants by benchmark score or clade performance. DGM documented candidate patches that bypassed evaluation markers ("objective hacking"), motivating `agent-loop-dsl`'s separation between candidate `Program`s (confined to `run.io`) and host-side verifiers and budgets.
+- **Online runtime modification**: [Gödel Agent](https://arxiv.org/abs/2410.04444) monkey-patches its own Python functions in memory mid-run (flexible, though prone to self-inflicted crashes), and [Live-SWE-agent](https://arxiv.org/abs/2511.13646) synthesizes task-specific script tools during terminal runs.
+
+## Typed Agent DSLs and Formal Verification
+
+Recent programming-languages work formalizes agent workflows with static guarantees:
+
+- **[λA](https://arxiv.org/abs/2604.11767)** models ReAct loops in a typed lambda calculus with a syntactically bounded fixpoint `fix_n`, proving step-count and cost bounds in Coq under an oracle assumption.
+- **[Agentproof](https://arxiv.org/abs/2603.20356)** checks structural and temporal DFA properties over workflow graphs, re-verifying graphs when mutated at runtime.
+- **[Lean4Agent](https://arxiv.org/abs/2606.06523)** uses dependent types in Lean 4 to check workflow invariants prior to execution.
+
+These calculi establish static bounds by restricting recursion syntax, whereas production harnesses rely on open-ended loops, file re-reads, and sub-agent composition. `agent-loop-dsl` takes the complementary trade-off: keep full TypeScript composition, enforce capability isolation and deterministic replay in `guard()`, and express provable postconditions where static bounds hold locally (such as `bounded()`).

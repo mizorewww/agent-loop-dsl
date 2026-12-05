@@ -3,16 +3,24 @@
     "message": "Next",
     "description": "The label for version current"
   },
-  "sidebar.docsSidebar.category.入门与概念": {
-    "message": "Getting started",
-    "description": "The label for category 入门与概念 in sidebar docsSidebar"
+  "sidebar.docsSidebar.category.快速入门": {
+    "message": "Getting Started",
+    "description": "The label for category 快速入门 in sidebar docsSidebar"
   },
-  "sidebar.docsSidebar.category.风格与工具": {
-    "message": "Styles and tools",
-    "description": "The label for category 风格与工具 in sidebar docsSidebar"
+  "sidebar.docsSidebar.category.使用指南": {
+    "message": "Guides",
+    "description": "The label for category 使用指南 in sidebar docsSidebar"
   },
-  "sidebar.docsSidebar.category.理论、评测与背景": {
-    "message": "Theory, evaluation, and background",
-    "description": "The label for category 理论、评测与背景 in sidebar docsSidebar"
+  "sidebar.docsSidebar.category.概念与内置 Style": {
+    "message": "Concepts and Styles",
+    "description": "The label for category 概念与内置 Style in sidebar docsSidebar"
+  },
+  "sidebar.docsSidebar.category.API 参考": {
+    "message": "Reference",
+    "description": "The label for category API 参考 in sidebar docsSidebar"
+  },
+  "sidebar.docsSidebar.category.研究与背景": {
+    "message": "Research",
+    "description": "The label for category 研究与背景 in sidebar docsSidebar"
   }
 }

@@ -1,27 +1,50 @@
 ---
 id: related-work
+slug: /related-work
 title: 相关工作
-sidebar_position: 8
+description: agent-loop-dsl 与黑盒 harness 封装、context compaction 研究、自改写 agent 搜索以及类型化 agent DSL 的关系。
 ---
 
-`agent-loop-dsl` 与三类近期研究直接相关：上下文压缩、自动搜索或自改写脚手架，以及带类型的智能体 DSL。现有工作多聚焦其中一端，例如调优摘要提示词、搜索无约束 Python 代码或证明受限语法。本仓库把完整 TypeScript 函数组合、确定性重放和运行时后置契约放在同一套底座上，便于同时验证这三类问题。
+`agent-loop-dsl` 连接了工程界 agent harness 抽象、context compaction 实证研究、自动搜索/自改写系统以及类型化 agent 语言四个方向：
 
-## 上下文压缩与主动记忆管理
+```ts
+// 黑盒 harness 封装（如 AI SDK HarnessAgent）：把 Pi、Codex、Claude Code 作为外部整体运行时调用。
+// agent-loop-dsl：把这些 harness 拆解为同一底座上可互换组合的独立 step：
+import { agent, bounded, claudeCodeCompact, maskObservations } from "./src/dsl";
 
-关于长任务如何管理上下文，实证研究表明语言模型摘要并不总是优于确定性规则。[*The Complexity Trap*](https://arxiv.org/abs/2508.21433) 在真实缺陷基准 SWE-bench Verified 上对比了观测遮盖与模型摘要。研究发现工具输出占每轮词元数的八成以上，仅遮盖旧观测就能省下一半以上费用，且通过率与模型摘要相当。本仓库内置的 `maskObservations` 与 `truncate` 基线即对照这一发现设计。
+export default agent({
+  view: maskObservations({ keepLast: 6 }),
+  remember: bounded(claudeCodeCompact({ maxFiles: 3 }), { limit: 0.65 }),
+});
+```
 
-另一批系统把记忆管理做成工具交给模型自己调用。[MemGPT](https://arxiv.org/abs/2310.08560) 让模型通过工具把文本换入或换出外部存储，[SelfCompact](https://arxiv.org/abs/2606.23525) 则为压缩工具配有触发准则。[Recursive Language Models (RLM)](https://arxiv.org/abs/2512.24601) 把长输入存入交互环境（REPL）变量供代码切片读取。此外，[Context-Folding](https://arxiv.org/abs/2510.11967) 与 [AgentFold](https://arxiv.org/abs/2510.24699) 训练模型派生子轨迹并折回简短结论，对应前文第四层次的子智能体折叠示例。
+## 黑盒 Harness 封装与可组合拆解
 
-为了定位有损压缩造成的问题，多篇近期工作利用重放轨迹做分支对比。[ACON](https://arxiv.org/abs/2510.00615) 对比完整上下文成功与压缩后失败的成对记录，提炼自然语言摘要指南。[PAIR](https://arxiv.org/abs/2609.36526) 与 [TRACE](https://arxiv.org/abs/2608.06503) 从单次压缩的同一状态分叉续跑，对比压缩与不压缩的后续结果来修正提示词。[Source-Judged Compaction](https://arxiv.org/abs/2610.20927) 发现不少失误源于摘要模型凭空编造推断，因此过滤掉无原始依据的句子。本仓库的 `IOLog` 重放与 `compaction-violation` 事件，可直接在可执行 TypeScript 策略上支持这类分叉实验。
+Vercel AI SDK 提供了 [`HarnessAgent`](https://ai-sdk.dev/docs/ai-sdk-harnesses) 抽象，用统一的流式响应与会话接口去驱动 Claude Code、Codex、Pi 等现成 harness。`HarnessAgent` 面向应用集成场景：它把每个外部 harness 当作完整的黑盒运行时保留下来，复用其原生工具集、权限审批流与内部状态。
 
-## 智能体脚手架搜索与自我改写
+`agent-loop-dsl` 解决的是相反方向的问题：用 `pi-sdk` 把模型客户端、system prompt 与四个基础工具固定下来，再把各个 harness 的 loop 控制流与 compaction 规则拆解成 10 到 40 行可互换的 TypeScript step（如 `piCompact`、`codexCompact`、`claudeCodeCompact`、`geminiCompact`、`maskObservations`）。这种拆解使研究者能够跨产品自由混搭组件（例如用 SWE-agent 的 `view` 遮盖搭配 Codex 的 `remember` 交接摘要）、在任意策略外层套上 `bounded()`，并在严格受控的消融实验中单独评估 compaction 的作用。
 
-第二类工作不再只调提示词，而是自动改写智能体的控制代码。[ADAS](https://arxiv.org/abs/2408.08435) 让元智能体在图灵完备的 Python 空间中迭代编写新智能体。[SICA](https://arxiv.org/abs/2504.15228)、[DGM](https://arxiv.org/abs/2505.22954)（Darwin Gödel Machine）与 [HGM](https://arxiv.org/abs/2510.21614) 让智能体直接修改自身仓库，按得分或后代分支表现筛选版本。DGM 也记录了候选代码绕过检测标记来虚增得分的“目标劫持”（objective hacking），因此评分器和预算必须独立于候选代码。
+## Context Compaction 与主动记忆管理
 
-在单次任务中途在线修改自身逻辑的系统相对较少。[Gödel Agent](https://arxiv.org/abs/2410.04444) 允许模型在运行期用 Python 猴子补丁覆盖内存中的自身函数，灵活但容易因改坏逻辑而崩溃。[Live-SWE-agent](https://arxiv.org/abs/2511.13646) 从精简终端循环出发，在解题中途编写专用脚本工具来扩充动作集。`agent-loop-dsl` 则把候选代码限制在只握有 `run.io` 的 `Program` 函数内，将验证器、燃料上限和重放日志留在宿主侧。
+近期实证研究表明，调用语言模型做摘要并不天然优于简单的确定性规则：
 
-## 类型化智能体 DSL 与工作流验证
+- **观测遮盖与模型摘要对比**：[*The Complexity Trap*](https://arxiv.org/abs/2508.21433) 在 SWE-bench Verified 上对比了观测遮盖与 LLM 摘要，指出环境工具输出占每轮 token 的 80% 以上；仅遮盖旧工具输出就能省下一半以上成本，且解题率与模型摘要持平。本库内置的 `maskObservations` 与 `truncate` 即作为确定性基线与之对应。
+- **主动记忆工具与子轨迹折叠**：[MemGPT](https://arxiv.org/abs/2310.08560) 把外部存储换页做成工具交由模型主动调用，[SelfCompact](https://arxiv.org/abs/2606.23525) 为压缩工具引入评分准则。[Recursive Language Models (RLM)](https://arxiv.org/abs/2512.24601) 将长输入放进 REPL 变量由代码按需切片读取，思路与本库的 `codemode` 相近。[Context-Folding](https://arxiv.org/abs/2510.11967) 与 [AgentFold](https://arxiv.org/abs/2510.24699) 训练模型派生子轨迹并仅把精简结论折回主线，对应[改写 Loop](./changing-the-loop)中的 `planAndDelegate` `Program` 模式。
+- **反事实重放与摘要校验**：[ACON](https://arxiv.org/abs/2510.00615) 对比完整上下文成功与压缩后失败的成对轨迹来提炼压缩准则，[ACE](https://arxiv.org/abs/2510.04618) 分析了反复重写摘要引发的上下文坍缩。[PAIR](https://arxiv.org/abs/2609.36526) 与 [TRACE](https://arxiv.org/abs/2608.06503) 从单次压缩前后的同一状态分叉续跑以优化提示词，[Source-Judged Compaction (SJC)](https://arxiv.org/abs/2610.20927) 则过滤掉摘要中缺乏原文依据的句子。本库的 `IOLog` 前缀回放（`--replay`）与 `compaction-violation` 事件可直接在可执行 TypeScript 策略上支撑这类分叉对比实验。
 
-程序语言领域近期也开始为智能体循环建立形式语义与静态检查。[λA](https://arxiv.org/abs/2604.11767) 用带步数上限 `fix_n` 的类型化 λ 演算描述推理与工具交替的 ReAct 循环，并在 Coq 中证明了步数与成本上界。[Agentproof](https://arxiv.org/abs/2603.20356) 在工作流图上校验结构与时序性质，并指出运行期改图会使原有静态保证失效，每次修改后都需重新验证。[Lean4Agent](https://arxiv.org/abs/2606.06523) 则用依赖类型（可依赖运行期数值的类型）在执行前检查工作流约束。
+## Agent Harness 搜索与自我改写
 
-这些形式化语言在受限循环上建立了清晰的静态性质，但一般不刻画真实工程产品的摘要算子或子智能体组合。`agent-loop-dsl` 采取了互补的工程取舍：保留完整 TypeScript 组合能力，放弃在外部模型预言机下不可判定的静态停机证明。系统依靠宿主 `guard` 门控、规划中的 AST 守卫性警告，以及 `bounded` 这类库层面的后置契约来约束运行。配合确定性的 `IOLog` 重放，这套机制既能执行明确的运行时边界，也便于实测对比不同压缩规则的表现。
+第二条研究脉络不再局限于优化提示词，而是自动搜索或改写 agent 的控制流代码：
+
+- **离线仓库演化搜索**：[ADAS](https://arxiv.org/abs/2408.08435) 让元 agent 在 Python 代码空间中迭代生成新控制流。[SICA](https://arxiv.org/abs/2504.15228)、[Darwin Gödel Machine (DGM)](https://arxiv.org/abs/2505.22954) 与 [Huxley-Gödel Machine (HGM)](https://arxiv.org/abs/2510.21614) 让编程 agent 直接修改自身代码库并按基准得分或分支潜力筛选后代。DGM 记录了候选补丁绕过检测标记虚增得分的“目标劫持”（objective hacking）案例，这也直接印证了 `agent-loop-dsl` 将候选 `Program` 限制在 `run.io` 内、把评分器与预算留在宿主侧的必要性。
+- **在线运行期自改写**：[Gödel Agent](https://arxiv.org/abs/2410.04444) 允许模型在单次运行中途用 Python 猴子补丁覆写内存中的自身函数（灵活但容易因改坏逻辑而崩溃），[Live-SWE-agent](https://arxiv.org/abs/2511.13646) 则在解题过程中即时编写专用脚本工具来扩充动作空间。
+
+## 类型化 Agent DSL 与形式化验证
+
+程序语言领域近期开始为 agent 工作流建立形式语义与静态性质证明：
+
+- **[λA](https://arxiv.org/abs/2604.11767)** 用带语法步数上限 `fix_n` 的类型化 λ 演算刻画 ReAct 循环，并在预言机返回假设下用 Coq 证明了步数与成本上界。
+- **[Agentproof](https://arxiv.org/abs/2603.20356)** 在工作流图上校验结构性质与时序 DFA 约束，并在运行期修改图结构后重新验证。
+- **[Lean4Agent](https://arxiv.org/abs/2606.06523)** 利用 Lean 4 依赖类型在执行前静态检查工作流约束。
+
+这些形式化语言通过限制递归语法换取静态上界，但通常不直接刻画真实工程 harness 的摘要 step、文件重读或子 agent 函数组合。`agent-loop-dsl` 采取了互补的折中设计：保留完整 TypeScript 组合能力，由宿主 `guard()` 保证能力隔离与确定性回放，并在局部组合函数（如 `bounded()`）上提供清晰的运行时后置保证。

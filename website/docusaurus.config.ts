@@ -4,7 +4,7 @@ import type * as Preset from '@docusaurus/preset-classic';
 
 const config: Config = {
   title: 'agent-loop-dsl',
-  tagline: '用小型 TypeScript 程序表达编程智能体循环与上下文压缩',
+  tagline: '把 agent loop 与 context compaction 写成可组合的 TypeScript 程序',
   favicon: 'img/logo.svg',
 
   future: {
@@ -78,18 +78,23 @@ const config: Config = {
           label: '文档',
         },
         {
-          to: '/docs/styles',
-          label: '内置风格',
+          to: '/docs/quickstart',
+          label: '快速开始',
           position: 'left',
         },
         {
-          to: '/docs/changing-the-loop',
-          label: '改写循环',
+          to: '/docs/styles',
+          label: '内置 Style',
+          position: 'left',
+        },
+        {
+          to: '/docs/reference/agent-and-core',
+          label: 'API 参考',
           position: 'left',
         },
         {
           to: '/docs/theory',
-          label: '理论边界',
+          label: '研究',
           position: 'left',
         },
         {
@@ -107,26 +112,29 @@ const config: Config = {
       style: 'dark',
       links: [
         {
-          title: '入门与概念',
+          title: '快速入门',
           items: [
-            {label: '项目简介', to: '/docs/intro'},
-            {label: '核心概念与循环结构', to: '/docs/concepts'},
+            {label: '简介', to: '/docs/intro'},
+            {label: '快速开始', to: '/docs/quickstart'},
+            {label: '核心概念', to: '/docs/concepts'},
           ],
         },
         {
-          title: '风格与工具',
+          title: '使用指南',
           items: [
-            {label: '内置风格与压缩算子', to: '/docs/styles'},
-            {label: '代码模式', to: '/docs/codemode'},
-            {label: '四个层次改写循环', to: '/docs/changing-the-loop'},
+            {label: '编写自定义 Compaction', to: '/docs/guides/write-compaction'},
+            {label: '改写 Loop', to: '/docs/changing-the-loop'},
+            {label: '使用 Code Mode', to: '/docs/codemode'},
+            {label: '录制与回放运行', to: '/docs/guides/record-and-replay'},
           ],
         },
         {
-          title: '理论与实验',
+          title: '参考与研究',
           items: [
-            {label: '理论边界', to: '/docs/theory'},
-            {label: '运行、日志与评测实验', to: '/docs/running-and-experiments'},
-            {label: '相关工作', to: '/docs/related-work'},
+            {label: '内置 Style', to: '/docs/styles'},
+            {label: 'API 参考', to: '/docs/reference/agent-and-core'},
+            {label: '理论边界与契约', to: '/docs/theory'},
+            {label: '实验设计与进展', to: '/docs/running-and-experiments'},
             {label: 'GitHub 仓库', href: 'https://github.com/mizorewww/agent-loop-dsl'},
           ],
         },

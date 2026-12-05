@@ -1,0 +1,108 @@
+---
+id: harbor
+slug: /guides/harbor
+title: Evaluate on Harbor
+description: Run FrontierHarness Eval tasks locally in Docker containers using the dslh Harbor adapter.
+---
+
+The `harbor/` directory integrates `dslh` with [Harbor](https://pypi.org/project/harbor/) to run [FrontierHarness Eval](https://frontierharness.org) (`frontier-harness-eval/frontier-harness-eval@v1.1.0`) inside isolated local Docker containers:
+
+```bash
+bun run build:linux
+harbor/run.sh oracle
+STYLE=pi WINDOW=65536 harbor/run.sh smoke 'terminal-bench/regex-log'
+```
+
+## Prerequisites and Setup
+
+1. Install Harbor via `uv` and verify Docker (or OrbStack) is running:
+
+   ```bash
+   uv tool install harbor
+   docker info
+   ```
+
+2. Cross-compile the standalone Linux `dslh` binaries (`dist/dslh-linux-x64` and `dist/dslh-linux-arm64`), which embed QuickJS Wasm and the `codemode` worker:
+
+   ```bash
+   bun run build:linux
+   ```
+
+3. Create `.env` at the repository root with your endpoint credentials. `harbor/run.sh` and `harbor/dslh_agent.py` pass these variables only into the container process environment and never write them into job configs or logs:
+
+   ```ini title=".env"
+   OLLAMA_API_KEY=your-ollama-api-key
+   OLLAMA_BASE_URL=https://ollama.com/v1
+   ```
+
+## Run Smoke Tests and Grids with `harbor/run.sh`
+
+`harbor/run.sh` wraps common single-task and multi-task workflows:
+
+```bash
+# Run the reference solution on terminal-bench/regex-log to verify Docker
+harbor/run.sh oracle
+
+# Test the adapter upload and log collection without making model calls
+harbor/run.sh stub
+
+# Run one task with a real model and style
+MODEL=deepseek-v4.1-flash:1017 STYLE=codex WINDOW=65536 harbor/run.sh smoke '*/fix-git'
+
+# Run the first 10 tasks with 4 concurrent containers
+STYLE=pi CONCURRENCY=4 harbor/run.sh tasks 10
+
+# Sequential style x window grid
+STYLES="pi codex" WINDOWS="65536 131072" N_TASKS=5 ATTEMPTS=1 CONCURRENCY=4 harbor/run.sh grid
+```
+
+Environment variables accepted by `harbor/run.sh`:
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `MODEL` | `glm-5.3-flash` | Model ID passed to `dslh --model`. |
+| `STYLE` / `STYLES` | `pi codex claude-code swe-agent gemini-cli plan-execute` | Single style (`smoke`, `tasks`) or space-separated list (`grid`); also accepts `swe-agent-bounded`, `pi-codemode`, `swe-agent-codemode`. |
+| `WINDOW` / `WINDOWS` | `131072` / `131072 65536 1048576` | Single window or space-separated list for `grid`. |
+| `FUEL` | `dslh` default (`3000`) | Optional `--fuel` override. |
+| `TOOLS` | style default | Optional `--tools` override (`direct`, `codemode-on`, `codemode-only`). |
+| `BOUNDED` | unset (faithful) | Optional `--bounded` ceiling (`<= 1` fraction or `> 1` tokens). |
+| `ATTEMPTS` | `1` | Trials per task (`harbor -k`). |
+| `CONCURRENCY` | `2` | Parallel container trials (`harbor -n`). |
+| `TASKS` / `N_TASKS` | all tasks | Space-separated task globs (`-i`) or task count limit (`-l`). |
+| `JOBS_DIR` | `<repo>/jobs` | Output directory for Harbor job results (viewable via `harbor view jobs`). |
+| `EXTRA` | empty | Extra flags forwarded to `harbor run` (for example, `--verifier-timeout-multiplier 3`). |
+
+## Share One Concurrency Pool with `harbor/job_config.py`
+
+Sequential `run.sh grid` jobs wait for the slowest task of one style before starting the next style. For larger evaluations, `harbor/job_config.py` generates a single Harbor `JobConfig` containing all `(window, style, bounded)` combinations so they share one worker pool:
+
+```bash
+uv run --no-project harbor/job_config.py \
+  --job-name exp-w64k \
+  --model deepseek-v4.1-flash:1017 \
+  --styles pi codex claude-code swe-agent gemini-cli plan-execute \
+  --windows 65536 \
+  --bounded none 0.6 \
+  --thinking max \
+  --concurrency 8 > /tmp/exp-w64k.json
+
+set -a; source .env; set +a
+PYTHONPATH=harbor harbor run -c /tmp/exp-w64k.json -y
+```
+
+`job_config.py` also adds `"extra_allowed_hosts": ["ollama.com"]` so tasks with `allow_internet = false` (such as `batched-eval-parity`) can still reach the model endpoint, and sets `verifier_timeout_multiplier` to `3.0` by default.
+
+## Summarize Results with `analysis/summarize.py`
+
+Each completed trial writes Harbor's `result.json` alongside `<trial>/agent/dslh/{summary.json,events.jsonl}`. Aggregate one or more job directories into CSV and Markdown tables:
+
+```bash
+uv run --no-project analysis/summarize.py jobs/exp-w64k --out /tmp/exp-summary
+```
+
+This writes `per_style.md`, `per_style.csv`, `trials.csv`, `matrix.csv`, and `tasks.md` into `/tmp/exp-summary`. While a job is still running, pass `--progress --expected <total_trials>` to check completion counts and cumulative token cost.
+
+## Container Notes
+
+- FrontierHarness v1.1 task images are `linux/amd64` (Debian/Ubuntu glibc). On Apple Silicon Macs they run under Rosetta/QEMU emulation, and `dslh_agent.py` automatically selects `dist/dslh-linux-x64` after checking `uname -m` inside the container.
+- Task verifiers download `uv` and CPython inside the container at grading time; keep `--verifier-timeout-multiplier 3` on slower networks so verifier setup does not time out.

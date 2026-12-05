@@ -11,17 +11,21 @@
     "message": "Docs",
     "description": "Navbar item with label 文档"
   },
-  "item.label.内置风格": {
+  "item.label.快速开始": {
+    "message": "Quickstart",
+    "description": "Navbar item with label 快速开始"
+  },
+  "item.label.内置 Style": {
     "message": "Styles",
-    "description": "Navbar item with label 内置风格"
+    "description": "Navbar item with label 内置 Style"
   },
-  "item.label.改写循环": {
-    "message": "Changing the loop",
-    "description": "Navbar item with label 改写循环"
+  "item.label.API 参考": {
+    "message": "Reference",
+    "description": "Navbar item with label API 参考"
   },
-  "item.label.理论边界": {
-    "message": "Theory",
-    "description": "Navbar item with label 理论边界"
+  "item.label.研究": {
+    "message": "Research",
+    "description": "Navbar item with label 研究"
   },
   "item.label.GitHub": {
     "message": "GitHub",

@@ -1,147 +1,103 @@
 ---
 id: concepts
-title: Core concepts and the loop
-sidebar_position: 2
+slug: /concepts
+title: Concepts
+description: How Program, io, the five loop roles, and view vs remember fit together.
 ---
 
-An agent in `agent-loop-dsl` has no hidden global state and uses no class inheritance. The library organizes its code around three questions: how a program reaches the outside world, how one turn moves messages, and how small steps combine into styles. Four definitions form the core: the entry function `Program`, the external interface `IO`, the turn runner `loop`, and the message transformer `Rewrite`. Top-level `src/dsl.ts` re-exports these types alongside every built-in step.
-
-## Program signature, capabilities, and guard (World and IO)
-
-In systems security, a "capability" is an object or function reference handed to a program from the outside. A piece of code can perform an external operation only if it holds a reference for that operation. In `src/core/types.ts`, every complete agent is an async `Program` function. It takes a `task` prompt string and a `run` handle, and returns the final message list, turn count, and exit reason.
-
-An agent program does not import HTTP clients or filesystem modules directly, so its sole link to the outside world is `run.io`. Underneath `io` sits the `World` interface implemented in `src/pi.ts`, which exposes three operations. `llm` sends a request to the language model, `tool` executes a model-issued tool call, and `readFile` lets compaction steps read a current file from disk by path.
+Every agent in `agent-loop-dsl` is a `Program` whose side effects pass through `io`, and most programs are built with `agent()` by plugging `Rewrite` functions into `view` and `remember`:
 
 ```ts
-// Excerpt from src/core/types.ts
-export interface World {
-  llm(req: LLMRequest, signal?: AbortSignal): Promise<AssistantMessage>;
-  tool(call: ToolCall, ctx: ToolContext, signal?: AbortSignal): Promise<ToolResult>;
-  readFile(path: string, signal?: AbortSignal): Promise<string | undefined>;
-  model: Model<Api>;
-  tools: readonly ToolInfo[];
-}
+import { agent, codexCompact, maskObservations } from "./src/dsl";
 
-export type Program = (task: string, run: Run) => Promise<Result>;
+// agent() returns a Program: (task: string, run: Run) => Promise<Result>
+export const myStyle = agent({
+  view: maskObservations({ keepLast: 5 }),     // projection for this turn only
+  remember: codexCompact({ threshold: 0.9 }),  // destructive rewrite of stored history
+});
 ```
 
-Before starting an agent, the host calls `guard` in `src/core/run.ts` to wrap `World` into an `IO` object. Regardless of how an agent's control flow is written, every model call, tool execution, file read, and script call passes through `guard`. Each call deducts 1 unit from a call budget called `fuel` (default `3000`, throwing `OutOfFuel` once exhausted). `guard` also emits typed events for logs and `tally()` counters, and appends each request and response to an `IOLog` array. In container benchmarks, test grading scripts run outside `IO`, so no agent program can inspect or alter its grader.
+## `Program` and `io`
 
-Routing all external calls through `guard` also provides deterministic record and replay. When you pass an earlier `IOLog` via `replay`, `guard` compares each outgoing request against the next finished (`done`) entry, skipping any incomplete call from an aborted run. Whenever the request matches, `guard` returns the saved response without touching the network or running shell commands. Request comparison ignores message `timestamp` fields, so replays run on a later day still match.
-
-As soon as an edit to your compaction rule causes a request to differ from the log, `guard` switches back to the live `World` from that call onward. Inside `pi-sdk`, token estimation compares message timestamps against the latest assistant reply to pick a usage baseline. To keep those comparisons identical during replay, `stampAfter` in `src/lib/msg.ts` numbers inserted messages with increasing integers instead of reading the system clock.
+A `Program` is an async function from a task string and a `Run` handle to a `Result`:
 
 ```ts
-// Record a live run through guard, then replay it offline
-const recorded: IOLog = [];
-const liveIO = guard(world, { fuel: 3000, record: recorded });
-const firstRun = await myProgram("Fix the null pointer in login", { io: liveIO, window: 65_536 });
-
-const replayIO = guard(world, { fuel: 3000, replay: recorded });
-const secondRun = await myProgram("Fix the null pointer in login", { io: replayIO, window: 65_536 });
+type Program = (task: string, run: Run) => Promise<Result>;
 ```
 
-## The five-role loop (src/loop.ts)
+Programs do not import HTTP clients, filesystem modules, or child processes directly. Instead, they reach the outside world solely through `run.io` (`IO`), which wraps a `World` implementation inside `guard()`:
 
-Most coding agents run on the `loop` function in `src/loop.ts`. The conversation "transcript" (typed as `Messages`) is a time-ordered array of messages. It holds the user task, assistant replies (including tool calls), and tool outputs. On each turn, messages pass through five single-purpose role functions: `view`, `think`, `act`, `stop`, and `remember`.
+| Capability | What it does | Fuel cost |
+| :--- | :--- | :--- |
+| `io.llm(req, signal?)` | Calls the language model with `system`, `messages`, `tools`, and `options`. | 1 unit |
+| `io.tool(call, ctx, signal?)` | Executes one declared coding tool (`bash`, `read`, `edit`, `write`). | 1 unit |
+| `io.readFile(path, signal?)` | Reads current file contents directly from the workspace (used by `claudeCodeCompact`). | 1 unit |
+| `io.script(call, run)` | Wraps a `codemode` QuickJS execution as one recorded step; nested `io.tool` calls burn fuel individually. | 1 unit + nested calls |
+| `io.emit(event)` | Emits typed `Event` records (`turn`, `compaction`, `compaction-violation`, `bounded-fallback`) to the log sink. | 0 units |
 
-At the start of a turn, `view` builds `context`, the message list the model sees on this turn. Next, `think` sends `context` to the model to get a `reply`, and `act` runs any tool calls in `reply` to produce `results`. The loop appends `reply` and `results` to `messages` and calls `stop` to check whether the task is done. When `stop` returns `false`, the loop calls `remember` to update `messages` and starts the next turn.
+Routing all side effects through `io` gives you three properties without restricting TypeScript syntax:
 
-```ts
-// Concrete example of how Messages grows across one turn
-const messagesBeforeTurn = [
-  { role: "user", content: "Fix the null pointer error in auth.ts", timestamp: 1 },
-];
+1. **Runtime fuel bound**: Every `io` call decrements `fuel`; exhausting it throws `OutOfFuel` (CLI exit code `2`).
+2. **Deterministic replay**: `guard()` records every call into an `IOLog` and serves recorded responses on `--replay` as long as requests match.
+3. **Function composition**: Because every style is a `Program`, a parent `Program` can invoke `await styles.pi!(subtask, run)` as a sub-agent, automatically sharing the parent's `io` fuel counter, telemetry stream, and replay log.
 
-// After think and act append their outputs; if the next reply has no toolCall, stop returns true
-const messagesAfterTurn = [
-  { role: "user", content: "Fix the null pointer error in auth.ts", timestamp: 1 },
-  { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "bun test" } }], timestamp: 2 },
-  { role: "toolResult", toolCallId: "c1", toolName: "bash", content: [{ type: "text", text: "FAIL auth.test.ts" }], timestamp: 3 },
-];
-```
+## The Loop and Its Five Roles
+
+`agent(spec)` initializes `ctx`, runs `init` once on `[user(task)]`, and hands control to `loop(roles, messages, ctx)`:
 
 ```mermaid
-flowchart LR
-  M["messages (full transcript)"] --> V["1. view (build turn context)"]
-  V --> T["2. think (call model)"]
-  T -->|"context overflow"| O["remember (overflow: true)"]
-  O --> V
-  T -->|"normal reply"| A["3. act (run tool calls)"]
-  A --> C["append reply + results"]
-  C --> S{"4. stop (done?)"}
-  S -->|"true"| R["return completed"]
-  S -->|"false"| M2["5. remember (rewrite history)"]
-  M2 --> M
+flowchart TD
+  Init["init([user(task)], ctx)"] --> View["1. view(messages, ctx) -> context"]
+  View --> Think["2. think(context, ctx) -> reply"]
+  Think --> Ovf{"Context overflow?"}
+  Ovf -- "Yes" --> CompactOvf["remember(messages, { ...ctx, overflow: true })"]
+  CompactOvf --> Shrunk{"Shrank & <= 2 overflows?"}
+  Shrunk -- "Yes" --> View
+  Shrunk -- "No" --> ExitOvf["Return reason: context_overflow"]
+  Ovf -- "No" --> Act["3. act(reply, { ...ctx, context }) -> results"]
+  Act --> Append["messages = [...messages, reply, ...results]"]
+  Append --> Stop{"4. stop(turnInfo)?"}
+  Stop -- "Yes" --> ExitOk["Return reason: completed"]
+  Stop -- "No" --> Remember["5. remember(messages, ctx) -> messages"]
+  Remember --> View
 ```
 
-Below is the complete source of `src/loop.ts`, where two details shape runtime behavior. The model client retries transient network errors automatically, but when a prompt exceeds the model's physical limit (`isContextOverflow`), the loop calls `remember` with `overflow: true` right away. If overflow happens more than twice in a row or compaction fails to reduce tokens, the loop returns `reason: "context_overflow"`. In addition, `remember` sits after `stop`, so when the model answers on the final turn, the loop returns without an extra compaction call.
+Each role has a small default implementation, so a style specifies only what differs:
+
+- **`init`** (`Rewrite | Rewrite[]`, default: identity): Runs once before turn 1 (for example, `plan()` asks for a numbered plan before any tool call).
+- **`view`** (`Rewrite | Rewrite[]`, default: identity): Computes `context`, the temporary message list shown to `think` on the current turn.
+- **`think`** (`Think`, default: `llm`): Calls `ctx.io.llm` on `context` with `ctx.system` and the style's declared tools.
+- **`act`** (`Act`, default: `runTools()`): Executes tool calls in `reply` (in parallel unless `parallel: false`, a tool is local, or `executionMode === "sequential"`). Replies cut off by `stopReason === "length"` receive error `toolResult`s instead of executing truncated arguments.
+- **`stop`** (`Stop`, default: `noToolCalls`): Inspects `{ reply, results, messages, turn }` and returns `true` when the loop should exit with `reason: "completed"`.
+- **`remember`** (`Rewrite | Rewrite[]`, default: identity): Rewrites `messages` at the end of every non-stopping turn, persisting its output to all later turns.
+
+**Overflow recovery**: When the model API returns a real context-window overflow, `loop()` skips `act` and calls `remember(messages, { ...ctx, overflow: true })`. Inside `defineCompaction`, `ctx.overflow` forces compaction to run even if its normal `when` predicate had not fired yet. If `messageTokens(compacted) >= messageTokens(messages)` or more than 2 consecutive overflows happen, `loop()` stops cleanly with `reason: "context_overflow"`.
+
+## `view` vs `remember`
+
+Both `view` and `remember` accept the exact same `Rewrite` type:
 
 ```ts
-// src/loop.ts
-export interface Roles { view: Rewrite; think: Think; act: Act; stop: Stop; remember: Rewrite }
-
-export async function loop(r: Roles, messages: Messages, ctx: Ctx): Promise<Result> {
-  let overflows = 0;
-  for (let turn = 1; ; turn++) {
-    ctx.turn = turn;
-    const context = await r.view(messages, ctx);
-    const reply = await r.think(context, ctx);
-
-    if (isContextOverflow(reply, ctx.io.model.contextWindow)) {
-      const compacted = await r.remember(messages, { ...ctx, overflow: true });
-      if (++overflows > 2 || messageTokens(compacted) >= messageTokens(messages)) return { messages, turns: turn, reason: "context_overflow" };
-      messages = compacted;
-      continue;
-    }
-
-    overflows = 0;
-    const results = await r.act(reply, { ...ctx, context });
-    messages = [...messages, reply, ...results];
-    ctx.io.emit({ type: "turn", turn, reply, results });
-
-    if (r.stop({ reply, results, messages, turn })) return { messages, turns: turn, reason: "completed" };
-    messages = await r.remember(messages, ctx);
-  }
-}
+type Rewrite = (msgs: Messages, ctx: Ctx) => Messages | Promise<Messages>;
 ```
 
-## Rewrite in view (projection) versus remember (permanent update)
+Where you place a `Rewrite` determines whether it acts as a temporary lens or a permanent history edit:
 
-Among the roles, `view`, `remember`, and the pre-loop `init` step share the `Rewrite` function type. A `Rewrite` takes the current message array `msgs` and `ctx`, and returns a new message array. Whether it acts as a per-turn read-only "projection" or permanently overwrites history depends on which slot holds it. Before each call, `agent(spec)` sets `ctx.phase` to the active phase name so logs separate projections from permanent compactions.
+| Property | `view` (projection) | `remember` (destructive rewrite) |
+| :--- | :--- | :--- |
+| **Stored `messages` array** | Untouched; full transcript stays in memory. | Replaced by the returned `Messages` array. |
+| **When it runs** | Start of every turn, before `think`. | End of every non-final turn (and on overflow). |
+| **Prompt cache behavior** | Mutating an older message each turn (such as sliding a mask window) invalidates the cached prefix from that position onward. | Prefix stays append-only between compactions (high cache hit rate), then resets once when compaction rewrites history. |
+| **`summary.json` counter** | Increments `projections`. | Appends to `compactions` and records `contracts.postFractions`. |
+| **Typical steps** | `maskObservations`, `showPlan` | `piCompact`, `codexCompact`, `claudeCodeCompact`, `geminiCompact`, `truncate`, `bounded`, `reflectOnErrors` |
 
-When you place a `Rewrite` in `view`, its return value is assigned only to the local `context` variable for that turn. The model sees the filtered messages on that call, while the stored `messages` array stays intact for later turns and session logs. When you place the same `Rewrite` in `remember`, the loop overwrites `messages` with the returned array. Once older messages are dropped or summarized in `remember`, they are gone from every later turn.
-
-```ts
-import { agent, maskObservations, truncate } from "./dsl";
-
-// In view (projection): hide older tool outputs per request, while keeping messages intact
-export const maskedOnly = agent({
-  view: maskObservations({ keepLast: 5 }),
-});
-
-// In remember (permanent update): past 80% of the window, drop older messages down to ~50%
-export const truncatedHistory = agent({
-  remember: truncate({ threshold: 0.8, target: 0.5 }),
-});
-```
-
-## Building styles from steps with agent(spec)
-
-Most coding agents call the model, execute tools, and check stopping conditions in the same way. To avoid repeating boilerplate, `agent(spec)` in `src/agent.ts` supplies defaults for every slot. It uses the `CODING_AGENT` system prompt and exposes the four coding tools through `direct`. For the loop roles, `think`, `act`, and `stop` default to `llm`, `runTools()`, and `noToolCalls`, while `init`, `view`, and `remember` return `msgs` unchanged.
-
-With those defaults set, the codebase splits `src/steps/` (steps) from `src/styles/` (styles). Each step handles one focused job, such as `maskObservations` for hiding old tool outputs, `piCompact` for summarizing near the window limit, or `reflectOnErrors` for nudging after repeated tool errors. The `init`, `view`, and `remember` slots accept arrays of functions and run them left to right. A style is a `Program` built by passing selected steps to `agent(spec)`.
-
-When steps inside one agent need shared mutable state across turns, `agent` accepts a factory function `agent(() => spec)`. At the start of each task, the runner calls that factory to allocate fresh local variables inside a closure. Concurrent or sequential runs therefore keep separate state automatically. In `src/styles/plan-execute.ts` below, `current` holds the plan drafted in `init` for `view` to pin each turn, while `remember` chains `piCompact()` and `reflectOnErrors(3)`.
+You can combine both in one agent: use a fast, zero-LLM projection in `view` to keep routine turns lean, and a `remember` compaction to fold older turns once the transcript nears the context window:
 
 ```ts
-// src/styles/plan-execute.ts
-export default agent(() => {
-  let current = "";
-  return {
-    init: plan((p) => (current = p)),
-    view: [maskObservations({ keepLast: 8 }), showPlan(() => current)],
-    remember: [piCompact(), reflectOnErrors(3)],
-  };
+import { agent, maskObservations, piCompact } from "./src/dsl";
+
+export default agent({
+  view: maskObservations({ keepLast: 8 }),
+  remember: piCompact(),
 });
 ```

@@ -1,0 +1,176 @@
+---
+id: quickstart
+slug: /quickstart
+title: 快速开始
+description: 用 dslh 运行第一个编程 agent style，并查看事件与汇总日志。
+---
+
+本教程带你安装 `agent-loop-dsl`，在一个本地小任务上运行内置的 `pi` style，查看生成的 `events.jsonl` 和 `summary.json` 日志，并运行一份自定义的 TypeScript style 文件。
+
+如果你还不熟悉 agent loop 或 context compaction，可以先阅读[基础概念](./foundations)。
+
+## 环境要求
+
+- 本机已安装 [Bun](https://bun.sh) 1.3+。
+- 一个可用的 API 密钥：可使用 Ollama Cloud（兼容 OpenAI 接口），也可使用 `pi-ai` 内置目录支持的任意厂商（如 Anthropic、OpenAI 或 Google）。
+
+## 安装与构建
+
+克隆仓库并使用 Bun 安装依赖：
+
+```bash
+git clone https://github.com/mizorewww/agent-loop-dsl.git
+cd agent-loop-dsl
+bun install
+```
+
+你可以直接用 `bun src/cli.ts` 从源码运行，也可以编译出独立的单文件可执行程序 `./dist/dslh`：
+
+```bash
+bun run build
+```
+
+## 配置 API 密钥
+
+默认情况下，不带厂商前缀的裸模型 ID（例如默认的 `glm-5.3-flash`）会连接 `https://ollama.com/v1`，并从环境变量 `OLLAMA_API_KEY`（未设置时回退到 `OPENAI_API_KEY`）读取密钥。在终端导出密钥，或将其写入项目根目录的 `.env` 文件：
+
+```bash
+export OLLAMA_API_KEY="your-ollama-api-key"
+export OLLAMA_BASE_URL="https://ollama.com/v1"
+```
+
+如果要使用 `pi-ai` 内置目录中的其他模型，只需向 `--model` 传入 `provider/id` 并配置对应厂商的标准环境变量（例如设置 `ANTHROPIC_API_KEY` 并传入 `--model anthropic/claude-sonnet-4-5`，或设置 `OPENAI_API_KEY` 并传入 `--model openai/gpt-4.1`）。
+
+## 在本地小任务上运行 Style
+
+创建一个带故意写错代码的临时目录和一份任务说明文件：
+
+```bash
+mkdir -p /tmp/demo-repo
+printf 'export const add = (a, b) => a - b;\n' > /tmp/demo-repo/math.js
+printf 'Fix the bug in math.js so add(2, 3) returns 5. Verify with bun -e.\n' > /tmp/demo-task.md
+```
+
+使用 `--style pi` 运行 `./dist/dslh`（或 `bun src/cli.ts`）：
+
+```bash
+./dist/dslh \
+  --style pi \
+  --instruction /tmp/demo-task.md \
+  --cwd /tmp/demo-repo \
+  --log /tmp/demo-log
+```
+
+`dslh` 会在 `stderr` 中按事件打印实时进度：
+
+```text
+[dslh] start pi ollama/glm-5.3-flash window=131072 thinking=max
+[dslh] llm in=869 out=33 calls=1 5285ms
+[dslh] tool bash 17ms
+[dslh] llm in=229 out=103 calls=1 1042ms
+[dslh] tool edit 2ms
+[dslh] llm in=219 out=75 calls=1 1032ms
+[dslh] tool bash 19ms
+[dslh] llm in=197 out=79 calls=0 732ms
+[dslh] exit=completed turns=4 llm=4 tools=3 compactions=0 violations=0/0(no-shrink/thrash)
+```
+
+当模型返回的工具调用数为 `0`（`calls=0`）时，默认的 `noToolCalls` 停止条件生效，loop 以 `exit=completed` 结束并返回退出码 `0`。
+
+## 查看 `events.jsonl` 与 `summary.json`
+
+传入 `--log /tmp/demo-log` 后，该目录下会生成三类文件：
+
+- `events.jsonl`：每行一条 JSON 事件（涵盖 `start`、`llm`、`tool`、`codemode`、`read`、`retry`、`compaction`、`compaction-violation`、`bounded-fallback`、`error`），字段 `t` 为自启动以来的相对毫秒数。
+- `summary.json`：进程退出时写出的整次运行统计指标。
+- `session/*.jsonl`：采用 `pi` 会话格式保存的完整消息历史与每次 compaction 后的快照。
+
+查看 `events.jsonl`：
+
+```json title="/tmp/demo-log/events.jsonl"
+{"t":2,"event":"start","style":"pi","tools":null,"bounded":null,"model":"ollama/glm-5.3-flash","window":131072,"fuel":3000,"thinking":"max","cwd":"/tmp/demo-repo"}
+{"t":5292,"event":"llm","model":"glm-5.3-flash","ms":5285,"stop":"toolUse","in":869,"out":33,"cacheRead":0,"cacheWrite":0,"cost":0,"calls":1,"replayed":false}
+{"t":5311,"event":"tool","name":"bash","ms":17,"error":false,"replayed":false}
+{"t":6353,"event":"llm","model":"glm-5.3-flash","ms":1042,"stop":"toolUse","in":229,"out":103,"cacheRead":768,"cacheWrite":0,"cost":0,"calls":1,"replayed":false}
+{"t":6355,"event":"tool","name":"edit","ms":2,"error":false,"replayed":false}
+{"t":7388,"event":"llm","model":"glm-5.3-flash","ms":1032,"stop":"toolUse","in":219,"out":75,"cacheRead":896,"cacheWrite":0,"cost":0,"calls":1,"replayed":false}
+{"t":7407,"event":"tool","name":"bash","ms":19,"error":false,"replayed":false}
+{"t":8143,"event":"llm","model":"glm-5.3-flash","ms":732,"stop":"stop","in":197,"out":79,"cacheRead":1024,"cacheWrite":0,"cost":0,"calls":0,"replayed":false}
+```
+
+查看 `summary.json`：
+
+```json title="/tmp/demo-log/summary.json"
+{
+  "style": "pi",
+  "tools": null,
+  "bounded": null,
+  "model": "glm-5.3-flash",
+  "window": 131072,
+  "thinking": "max",
+  "exit": "completed",
+  "durationMs": 8143,
+  "turns": 4,
+  "fuelUsed": 7,
+  "finalContextTokens": 1300,
+  "peakContextTokens": 1221,
+  "llmCalls": 4,
+  "toolCalls": 3,
+  "toolErrors": 0,
+  "fileReads": 0,
+  "llmMs": 8091,
+  "toolMs": 38,
+  "cost": 0,
+  "tokens": {
+    "input": 1514,
+    "output": 290,
+    "cacheRead": 2688,
+    "cacheWrite": 0,
+    "total": 4492
+  },
+  "compactionCount": 0,
+  "compactions": [],
+  "projections": 0,
+  "contracts": {
+    "violations": { "no-shrink": 0, "thrash": 0 },
+    "viewViolations": { "no-shrink": 0, "thrash": 0 },
+    "boundedFallbacks": 0,
+    "boundedExceeded": 0,
+    "viewBoundedFallbacks": 0,
+    "postFractions": [],
+    "meanPostFraction": null
+  },
+  "codemode": {
+    "scripts": 0,
+    "scriptErrors": 0,
+    "nestedCalls": 0,
+    "outputChars": 0,
+    "nestedResultChars": 0,
+    "outputToNestedRatio": null
+  }
+}
+```
+
+## 运行自定义程序文件
+
+把 `--style` 换成 `--program` 即可加载你自己的 TypeScript 文件。若文件导出 `program(dsl)` 函数，`dslh` 会把整个 DSL 命名空间作为参数传入，因此编译后的单文件 `./dist/dslh` 无需任何外部依赖也能直接加载运行：
+
+```ts title="my-agent.ts"
+import type * as DSL from "./src/dsl";
+
+export const program = (d: typeof DSL) =>
+  d.agent({
+    view: d.maskObservations({ keepLast: 3 }),
+    remember: d.truncate({ threshold: 0.7, target: 0.4 }),
+  });
+```
+
+```bash
+./dist/dslh --program my-agent.ts --instruction /tmp/demo-task.md --cwd /tmp/demo-repo
+```
+
+## 下一步
+
+- **[选择与组合 Style](./guides/choose-and-combine-styles)**：串联 `view` 投影与 `remember` compaction，并调整各 step 的参数。
+- **[编写自定义 Compaction](./guides/write-compaction)**：在 30 分钟内用 `defineCompaction` 写出自己的 compaction step。
+- **[命令行、事件与日志参考](./reference/cli-and-logs)**：查阅全部 `dslh` 参数、退出码与 `summary.json` 字段定义。

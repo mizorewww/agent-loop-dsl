@@ -1,112 +1,119 @@
 ---
 id: theory
-title: 理论边界：能保证什么，不能保证什么
-sidebar_position: 6
+slug: /theory
+title: 理论边界与契约
+description: agent-loop-dsl 能保证什么、静态分析为什么无法判定停机，以及运行时契约与 bounded() 如何约束上下文体积。
 ---
 
-把智能体循环和上下文压缩写成完整的 TypeScript 程序，省去了自定义语法的束缚。与此同时，我们也需要说明系统能严格保证哪些性质，又有哪些性质无法在运行前静态判定。划清这条边界，有助于准确归因评测中的失败案例，也能避免在程序搜索中夸大静态检查的作用。本页依次讨论能力隔离、停机不可判定性、运行时策略与压缩契约，并区分当前 `src/` 已有的实现与后续规划。
-
-## 为什么选用完整 TypeScript，用能力而非语法做隔离
-
-本项目的早期原型采用受限的抽象语法树（AST，即编译器把代码解析成的树结构）小语言，要求所有循环写死迭代上限。那套方案很快被放弃，因为它难以表达两路采样择优、退出前强制验证、中途切换风格或子智能体调度。如果每次试验新控制流都要修改解释器语法，语言本身就会阻碍研究。
-
-当前设计依靠宿主传入的“能力”（capabilities）保障隔离，不再限制 TypeScript 语法。程序虽然写在图灵完备（能表达任意计算与无界循环）的语言里，但只能通过 `run.io` 的 `llm`、`tool` 和 `readFile` 接触外部环境。宿主侧的 `guard()` 包裹在 `io` 外层，统一执行预算扣减、录制重放与事件记录。评测容器中的打分器（如 Harbor 验证脚本）位于 `io` 之外，智能体代码无法访问它。
-
-由于 `Program` 只是接收 `task` 与 `run` 的异步函数，内置的八种风格可以像普通函数一样互相调用。父程序把同一个 `run` 传给子智能体时，所有嵌套调用会自动共享同一份预算和同一份 `IOLog`。上一页展示的四个改写层次（调参组合、替换角色、跨轮次控制流，以及用 `dslh --program` 加载多阶段程序）都建立在这一函数签名之上。
-
-智能体在运行期改写自身 `Program` 的能力目前尚未实现。规划中的宿主接口 `proposeProgram(source)` 会先调用 `tsc` 检查候选代码，把编译错误作为错误结果（`err`）返回给智能体修改。通过检查的程序只会在任务之间，或由外层 `Program` 在轮次之间的安全边界切换生效。宿主随后用录制日志做重放对比来决定是否采纳，打分器与预算始终留在宿主侧。
-
-## 为什么无法静态判定智能体循环一定会停机
-
-在可计算性理论中，图灵停机问题（Turing, 1936）证明了不存在通用算法能判定任意程序是否停机。莱斯定理（Rice, 1953）进一步证明，图灵完备语言中程序的任何非平凡语义性质都是不可判定的。无论是“必然停机”、“最多调 `N` 次模型”还是“总会压缩”，都没有静态分析器能对所有 TypeScript 程序做精确判定。
-
-对智能体还有一个更直接的障碍：哪怕是五行代码的主循环，何时退出也取决于语言模型的运行期输出。在形式化分析里，可以把语言模型看作外部“预言机”（oracle，即每次查询返回一条合法回复的黑盒）。考察循环 `for (;;) { reply = think(); if (noToolCalls(reply)) return; ... }`，若遇到每次都返回工具调用的对抗性预言机，该循环就永远不会停机。
-
-因此，任何可靠（sound，即绝不把死循环漏报为安全）且只检查程序文本的分析器，面对这段代码都必须回答“可能不停机”。停机是由“程序 × 模型 × 环境”三者共同决定的性质，不属于程序文本单独的性质。同理，λA 的终止定理也前提假设预言机调用会返回，且只保证执行有限步，不保证任务完成。
+`agent-loop-dsl` 使用完整的 TypeScript 表达 agent loop，通过宿主侧的 `guard()` 在运行时隔离外部能力边界，并用 `bounded()` 这类库级组合子为 context compaction 提供可证明的单步体积上界：
 
 ```ts
-// 这段循环是否退出取决于 io.llm 的返回内容，仅凭源码无法静态证明它会停机
-for (;;) {
-  const reply = await ctx.io.llm({ system: ctx.system, messages, tools });
-  if (toolCalls(reply).length === 0) break;
-  const results = await runTools()(reply, ctx);
-  messages = [...messages, reply, ...results];
-}
-```
+import { agent, bounded, codexCompact } from "./src/dsl";
 
-程序语言领域通往静态停机证明的三条路线，一旦用于预言机循环，都会退化成语法上的显式步数上限。第一条路线是受限全函数语言，如原始递归 LOOP 语言（Meyer & Ritchie, 1967）与全函数式编程（Turner, 2004）。Agda/Coq 的结构递归和 λA 的有界不动点 `fix_n` 也属此类，其下标 `n` 就是写进语法的燃料计数。
-
-第二条路线是可靠但不完备的终止证明器，如秩函数法（Floyd, 1967）与尺寸变化终止性（Lee, Jones & Ben-Amram, 2001）。自动化工具还包括 Terminator/T2（Cook, Podelski & Rybalchenko, 2006）以及 AProVE。它们依赖程序状态中严格递减的良基度量，而智能体靠预言机输出退出，不加计数器就只能回答“未知”。
-
-第三条路线是自动摊还资源分析（如 RAML，Hoffmann 等），它同样要求循环边界由输入结构静态决定。面对由外部预言机驱动的循环，资源类型系统也推导不出有限上界。由此可见，“静态保证必然停机”与“一直工作直到任务完成”在原理上互斥：要么把步数上限写进语法，要么在运行时执行限制。
-
-## 从固定燃料（fuel）走向宿主策略层（计划中）
-
-当前源码（`src/core/run.ts`，也是 `pilot-v1` 所用版本）使用固定燃料机制：每次 `guard` 调用扣减 1 点 `fuel`（默认 `3000`），耗尽即抛出 `OutOfFuel`。这种按调用次数硬停的做法有四个实际问题。第一，交互式用户已有 `Ctrl-C`（`AbortSignal`），并不希望任务做到一半被强制中断。第二，一次最高思考强度的模型请求与一次几毫秒的 `ls` 命令耗时和费用相差悬殊，却同样算 1 点燃料。第三，基准测试本就自带单题超时限制，第四则是仅靠固定次数截断换来的“保证停机”实用价值有限。
-
-系统的核心架构不变量其实是：一切外部副作用都必须经过宿主控制的 `guard`。`guard` 在每次调用时施加什么规则，可以设计为由宿主按场景选择的“策略层”（计划将 `fuel` 重构为通用的 `Budget` 策略）。交互场景默认不设硬上限，或仅在超阈值时暂停询问用户。基准评测直接对齐官方的任务超时或金额预算，而无人看守的自动搜索与自改写则对每个候选程序施加严格的硬性预算。由于每次调用都写入 `IOLog`，暂停还能做成真正的检查点：保存日志快照即可暂停，恢复时先按日志重放到暂停点再继续联网调用。
-
-## 静态分析真正能做的事：守卫性（Guardedness）
-
-放弃静态停机证明后，使用者真正关心的性质是“可受控性”（controllability）：始终可观测、可计费、可随时打断。借鉴共归纳（分析持续产生外部动作的系统的方法）与受守卫递归（Nakano, 2000），静态检查应聚焦“守卫性”（guardedness）。守卫性不要求程序停机，只要求每轮循环迭代和每条递归路径至少执行一次 `io` 调用。只要每次迭代都进入 `guard`，宿主策略就能在每一轮介入。
-
-```ts
-// 未受守卫（unguarded）：纯内存死循环从不调用 io，宿主 guard 无法介入
-while (!done) {
-  attempts++;
-}
-
-// 受守卫（guarded）：每轮迭代至少调用一次 io，宿主随时可以限流或中断
-while (!done) {
-  const reply = await ctx.io.llm({ system: ctx.system, messages, tools });
-  done = toolCalls(reply).length === 0;
-}
-```
-
-守卫性补上了纯能力隔离仅有的一个漏洞：不含 `io` 调用的 `while (true) {}` 空转循环永远不会进入 `guard`。规划中的方案（尚未合入 `src/`）结合了静态 AST 警告与运行时看门狗。加载时，检查器扫描 TypeScript AST，对缺少 `io` 调用的循环或递归路径发出警告。它还会提示成本倍率（如 `bestOfTwo` 使每轮模型调用翻倍，`planAndDelegate` 最多运行 3 个子智能体乘各自轮数）以及明显的无界自递归。运行时再把 `Program` 放进带看门狗定时器的 Worker 线程，兜底终止纯计算死循环。
-
-| 检查层级 | 负责的性质与手段 | 当前状态 |
-| :--- | :--- | :--- |
-| 静态分析（AST 检查） | 循环与递归守卫性、成本形态提示、明显无界自递归（可靠但不完备，仅作警告） | 规划中（尚未合入 `src/`） |
-| 运行时守卫（`guard`） | 拦截所有 `llm`、`tool`、`script`、`readFile`；燃料上限、取消信号、录制重放、事件统计 | 已实现（`Budget` 策略层规划中） |
-| 自动搜索 / 自改写宿主 | 每个候选程序的严格预算、基于重放的对比验收与宿主侧隔离评测器 | 规划中 |
-
-## 压缩契约与 bounded 有界组合子
-
-与停机问题不同，“本次压缩让上下文变短了”是单步后置条件，压缩一结束就能直接核验。`src/loop.ts` 只在上下文溢出分支强制要求词元数减少，常规 `remember` 路径并不拦截未缩减的结果。测试（`test/contracts.test.ts`）与实测记录了四类反例。
-
-第一，最新一轮超过 `pi` 的 `keepRecent` 时，一次压缩只能去掉很少的内容，极端情况下还会变大。实测曾见 `12.5k` 只压到 `11.7k`，仍然贴近触发线。第二，小窗口下 `claude-code` 重读最多 5 个各 2 万字符的文件可能反超输入。第三，压缩后若仍贴近触发线会导致几乎每轮重压的“抖动”（thrash），第四则是无上限模型摘要可能输出过长文本。
-
-根据莱斯定理，对任意 `Rewrite` 静态证明“输出更短”同样不可判定，但具体算子各有明确上界。`mask` 在占位符短于原文时单调不增，`truncate` 受限于 `任务消息 + 提示行 + target * window`。带 `maxTokens` 参数的 `summarize` 与 `askInContext` 则受限于 `保留部分 + maxTokens + 固定包装`。
-
-为了保留各内置风格的原生行为，`defineCompaction` 在每次触发压缩后（含未找到切分点或报错的情况）只记录违约而不修改结果。若仅按消息估算的词元数满足 `messageTokens(after) >= messageTokens(before)`，它就发出 `"no-shrink"` 事件。若算子设有触发线且 `messageTokens(after) + overhead(before) >= trigger - 0.05 * window`，它就发出 `"thrash"` 事件。所有违约计数与压缩后窗口占比都会写入 `summary.json` 的 `contracts` 字段。
-
-当实验需要强制保证压缩后的体积上界时，可使用 `src/steps/compaction/bounded.ts` 中的组合子 `bounded(r, { limit, fallback })`（对应命令行 `--bounded <limit>`）。它先运行 `r`，再判断本次调用是否触发了压缩。触发情形包括内部 `defineCompaction` 已运行、`r` 抛出非致命错误、正处理上下文溢出，或不含 `defineCompaction` 的纯函数改写了消息。
-
-一旦触发压缩，`bounded` 就计算 `size(out) = messageTokens(out) + overhead(input)`。若结果超过 `limit`（`<= 1` 为窗口比例，`> 1` 为词元数），就改用 `keepNewest` 在 `limit - overhead` 预算内裁剪 `r` 的原始输入并发出 `bounded-fallback` 事件。`keepNewest` 固定保留任务消息与一行提示，从原始输入里截取能装进预算的最长近期真实轮次。若连最新单轮也超预算，它就用二分查找截断该轮的工具输出字符数。
-
-```ts
-// 用 bounded 包裹任意压缩步骤，或在命令行传入 --bounded 0.7
-import { agent, bounded, claudeCodeCompact } from "./dsl";
-
+// 每当 codexCompact 触发时，只要 messageTokens([task, note]) + overhead <= 0.6 * window，
+// 就有 messageTokens(out) + overhead <= 0.6 * window。
 export default agent({
-  remember: bounded(claudeCodeCompact({ maxFiles: 5 }), { limit: 0.7 }),
+  remember: bounded(codexCompact({ threshold: 0.9 }), { limit: 0.6 }),
 });
 ```
 
-该构造满足一条单步有界命题：记 `pinned` 为任务消息（`ctx.task` 或首条用户消息），`note` 为单行截断提示，`size(m) = messageTokens(m) + overhead(input)`。若 `size([...pinned, note]) <= limit`，则对任意重写函数 `r`（含无上限摘要、抛错步骤或对抗函数），每当 `r` 触发压缩时，`bounded(r, { limit })` 的结果都满足 `size(out) <= limit`。证明分两种情况：若 `r` 自身输出不超过 `limit` 则直接返回。否则返回 `keepNewest` 的输出，它要么是满足前提的 `[...pinned, note]`，要么是通过了 `tokens(candidate) <= limit - overhead` 检查的后缀。
+## 用能力边界替代受限语法
 
-这条命题带有四个前提条件。第一，在 `r` 未触发压缩且未溢出的普通轮次里，`bounded` 不会运行（串联在压缩后面的 `reflectOnErrors` 等非压缩步骤也不会误触发兜底）。第二，体积由本地估算器度量，与远端私有分词器可能有细微差异。第三，若任务消息加提示行已超过 `limit`，兜底函数返回 `[...pinned, note]` 并标记 `exceeded: true`。第四，限制词元数本身并不保证摘要的信息质量。
+项目早期原型曾尝试设计一门只允许有界循环的受限 AST 小语言，随后放弃了这一路线：受限语法很难自然地写出真实的 loop 改写，例如派生子 agent、`bestOfTwo` 采样择优、在 `stop` 闭包里保存验证状态，或在运行中途切换 style。
 
-这套压缩契约机制服务于三项研究需求。第一，在评测结果中把“摘要丢失关键事实”与“体积未缩减或发生抖动”区分开。第二，用纯库函数给出一条可证明的单步上界保证。第三，在未来智能体自改写时，兜底拦截根本不压缩的候选代码。
+`agent-loop-dsl` 的安全性来自**能力隔离（capabilities）**，表达力则来自完整的 TypeScript：
 
-## 系统保证与不保证的事项汇总
+- `Program` 只能通过 `run.io`（`llm`、`tool`、`readFile`、`script`）接触外部世界。
+- 宿主侧的 `guard()` 包裹 `io`，统一执行 fuel 扣减、`IOLog` 录制、确定性回放与事件分发。
+- 评测验证器（如 Harbor 容器外的 verifier）独立于 `io` 之外，候选程序无法读取或篡改评分逻辑。
+- 因为 `Program = (task, run) => Promise<Result>`，所有 style 都能在同一个 `run.io` 上像普通异步函数一样组合调用（见[改写 Loop](./changing-the-loop)）。
 
-将能力隔离、运行时守卫与压缩契约结合起来，下表概括了系统明确保证的事项与不作保证的范围。分析脚本会把任务得分与 `contracts` 违约计数并列统计，帮助定位长任务的失败原因。通过 `--bounded` 开关，同一套风格还能直接在原生压缩与有界压缩之间做受控对照实验。
+**规划中（尚未实现）：运行期自我改写（Self-modification）。** 后续计划在宿主侧增加 `proposeProgram(source)` 能力：先运行 `tsc` 类型检查（失败时把诊断信息作为错误结果返回给模型），仅在任务之间或轮次边界安全替换程序，并基于已录制的 `IOLog` 做回放对比验收，同时将预算与评分器始终留在宿主侧。
 
-| 维度 | 系统明确保证的内容 | 系统不保证的内容 |
+## 为什么静态分析无法判定停机
+
+在 TypeScript 这样的图灵完备语言中，不存在能够对任意 agent 程序判定“是否必然停机”、“最多调用 `N` 次 `io.llm`”或“总会成功压缩”的通用静态分析器（Turing, 1936; Rice, 1953）。
+
+对于编程 agent，即便只看最朴素的五步循环，也存在一个更直接的障碍：
+
+```ts
+for (let turn = 1; ; turn++) {
+  const reply = await r.think(await r.view(messages, ctx), ctx);
+  const results = await r.act(reply, ctx);
+  if (r.stop({ reply, results, messages, turn })) return;
+}
+```
+
+`noToolCalls(reply)` 何时为真取决于外部语言模型的输出。把语言模型看作任意预言机（oracle）：面对一个每轮都返回工具调用的对抗性预言机，上述循环永远不会结束。因此，任何只看程序源码的**可靠（sound）**静态分析器都只能给出“可能不停机”的结论。停机性是 `程序 × 模型 × 环境` 三者共同决定的性质，并非程序文本单独具备的性质。
+
+回顾程序语言领域通往静态停机保证的三条经典路径，每一条最终都等价于把步数计数器写进语法：
+
+- **受限全函数语言**：原始递归的 LOOP 语言（Meyer & Ritchie, 1967）、全函数式编程（Turner, 2004）、Coq/Agda 的结构递归，以及 λA 中的有界不动点 `fix_n`，都是通过强制要求语法上给出有限步数 `n` 来换取停机（即把运行时的 fuel 搬进了语法，只能保证走完有限步，并不保证任务做完）。
+- **可靠但不完备的停机证明器**：排位函数（Floyd, 1967）、规模变化停机分析（Lee, Jones, & Ben-Amram, 2001）与 Terminator/T2（Cook, Podelski, & Rybalchenko, 2006）都要求程序状态中存在良基递减量。由于 agent loop 的退出条件由外部模型输出决定，除非显式引入步数计数器，否则状态里不存在递减量，证明器对真实 agent loop 只能回答“未知”。
+- **摊还资源类型系统**：如自动摊还资源分析 RAML（Hoffmann et al.）同样依赖静态有界的循环结构，无法为预言机驱动的循环推导有限上界。
+
+因此，“静态保证一定停机”与“一直工作到任务完成”不可兼得：要么在语法里硬写步数上限，要么把预算控制放在宿主运行时策略中。
+
+## 从 `fuel` 走向宿主策略层
+
+在当前版本中，`guard()` 使用 **`fuel`**（默认 `3000`）作为运行时硬上限：每次调用 `llm`、`tool`、`readFile`、`script` 或脚本内的嵌套工具各消耗 1 单位 fuel；耗尽时抛出 `OutOfFuel`（退出码 `2`），并立即关闭正在运行的 QuickJS 沙箱。
+
+单纯按调用次数计数的 fuel 较为粗糙：交互式用户本来就有 `Ctrl-C`（`AbortSignal`），基准测试本身带有单题超时，而把一次满额推理的 `llm` 请求与一次 `ls` 都算作 1 单位也不够精细。真正核心的不变量是**所有外部副作用都必须经过宿主控制的 `guard()`**。
+
+**规划演进（尚未实现）**：将固定 `fuel` 推广为宿主可配置的 `Budget` 策略层（支持按费用、token 数、挂钟时间与调用次数计量）。交互式运行默认不设硬杀上限，超额时可暂停询问用户并利用 `IOLog` 检查点恢复续跑；基准评测直接对齐官方超时；只有在无人值守的自动搜索与自我改写场景下，才对每个候选程序施加严格的硬性预算上限。
+
+## 静态分析真正能做的事：守卫性（Guardedness）
+
+相比静态停机，对用户更有用的性质是**可控性（controllability）**：每一次循环迭代都可观测、可中断、可计入预算。
+
+借鉴余归纳法中的生产性（productivity）与受卫递归（Nakano, 2000），我们可以要求程序满足**守卫性（guardedness）**：每条循环体与递归路径在回到起点前至少执行一次 `io` 调用。这一条件正好补上了能力隔离的唯一缺口：像 `while (true) {}` 这样完全不调 `io` 的纯计算死循环永远不会进入 `guard()`。
+
+| 机制 | 当前状态 | 检查或执行的内容 |
 | :--- | :--- | :--- |
-| 副作用与评测隔离 | 所有 `llm`、`tool`、`script`、`readFile` 调用均经过宿主 `guard`；程序无法访问外部容器打分器 | 工具命令在 `--cwd` 目录内具体修改了哪些业务文件（由容器沙箱隔离） |
-| 可复现性 | 给定相同的 `IOLog`，在请求发生分叉前重放返回结果与事件统计完全一致 | 真实模型接口在不同时间重新联网调用时的输出一致性 |
-| 循环终止与受控性 | 每次 `io` 调用受 `guard` 燃料上限与 `AbortSignal` 控制；配合规划中的守卫性检查可按轮中断 | 静态停机证明（不可判定）；在燃料耗尽前成功修好软件缺陷 |
-| 上下文压缩体积 | 开启 `bounded(r, { limit })` 且任务消息短于上限时，每次触发压缩后均满足 `size(out) <= limit`；默认模式记录全部 `no-shrink` 与 `thrash` 违约 | `r` 未触发压缩轮次的上下文增长；远端分词器与本地估算器的偏差；摘要内容质量与任务通过率 |
+| **宿主 `guard()`** | 已实现 | Fuel 上限（`OutOfFuel`）、`AbortSignal` 中断、确定性 `IOLog` 录制与回放、结构化事件。 |
+| **AST 守卫性与成本形状静态检查** | 规划中 | 可靠但不完备的静态告警：标记不含 `io` 调用的循环/递归路径，以及单轮成倍放大调用次数的结构（如 `bestOfTwo`）。 |
+| **Worker 看门狗线程** | 规划中 | 宿主侧挂钟超时兜底，用于强行终止未受卫的纯同步死循环。 |
+
+## Compaction 契约与 `bounded()`
+
+在 `src/loop.ts` 中，只有真实窗口溢出后的恢复分支会强制要求体积缩小（若 `messageTokens(compacted) >= messageTokens(messages)` 或连续溢出超过 2 次，则返回 `reason: "context_overflow"`）。在常规 `remember` 路径上，内置忠实 style 即使没有缩小上下文也不会被拦截，因为这些失灵情况本身就是值得报告的实测现象：
+
+- **`pi`**：当最新一轮本身就超过 `keepRecent` 时，`findCutPoint` 可能几乎无法裁剪（在一次 16K 窗口实跑中，`pi` 面对 `12.3K` 触发线仅从 `12.7K` 压到 `11.9K`，导致下一轮立刻再次抖动触发）。
+- **`claude-code`**：通过 `io.readFile` 重读最多 5 个各 `20_000` 字符的文件，在小窗口下重读后的总体积可能反超压缩前。
+- **`swe-agent`**：`maskObservations({ keepLast: 5 })` 始终保留最近 5 条完整输出，仅这 5 条大输出就可能超过紧凑窗口（在 `pilot-v2` 的 `64K` 窗口下曾达到 `107K` token，由此衍生出 [`swe-agent-bounded`](./styles#swe-agent-bounded)）。
+- **未加输出上限的模型摘要**：未设置 `maxTokens` 的摘要请求可能生成过长文本。
+
+不同于无法静态判定的停机问题，“压缩后上下文是否变小”是一个只需在单步运行后花 `O(msgs.length)` 时间即可检验的后置条件。`defineCompaction` 在每次触发时自动检验两条契约，仅发出 `compaction-violation` 事件而不改动结果：
+
+1. **`no-shrink`**：`messageTokens(after) >= messageTokens(before)`。
+2. **`thrash`**：`messageTokens(after) + overhead(before) >= trigger - δ`（其中 `δ = margin * window`，默认 `5%` 窗口宽度；仅对带有 token `trigger` 的 step 检查）。
+
+单个确定性 step 本身也满足局部静态上界：`mask` 在占位符短于原输出时单调不增；`truncate` 的输出不超过 `task + note + target * window`；带 `{ maxTokens }` 的 `summarize` 与 `askInContext` 将可见摘要文本严格限制在 `maxTokens` 以内。
+
+### `bounded()` 上界命题
+
+记 `pinned` 为本次运行的初始任务消息（`ctx.task` 或首条用户消息），`note` 为 `keepNewest` 插入的单行提示标记，`overhead = overhead(input)`（即最近一次服务端回复锚定的 `tokens(input)` 与纯消息估算 `messageTokens(input)` 之差）。
+
+> **命题。** 若 `messageTokens([...pinned, note]) + overhead <= limit`，则对**任意** `Rewrite` 函数 `r`（无论是模型摘要、自定义代码、未缩小的改写还是抛出非致命异常的改写），在 `r` 触发压缩的每一轮上均有：
+>
+> `messageTokens(bounded(r, { limit })(msgs)) + overhead <= limit`
+
+**证明梗概**：仅当 `messageTokens(out) + overhead <= limit` 时，`bounded()` 才保留 `r` 的输出；否则它在 `r` 的原始输入上以 `limit - overhead` 为预算调用 `keepNewest`。由于 `note` 的时间戳通过 `stampAfter` 排在所有已有消息之后，候选列表不再受旧回复用量锚定，满足 `tokens(candidate) === messageTokens(candidate)`。因此无论是保留完整轮次后缀还是由 `newestTurnCut` 二分截断单轮工具输出，选出的结果都满足 `messageTokens(fixed) <= limit - overhead`；极端情况下退回 `[...pinned, note]`，由前提知其同样不超过 `limit`。
+
+**适用边界**：
+
+- 仅约束 `r` 实际触发了压缩的轮次（内层未触发时 `bounded()` 不会主动压缩）。
+- 使用 `pi-ai` 的估算标尺（`messageTokens` 加上当轮观测到的 `overhead`），与下一轮服务端真实分词器计数可能存在细微偏差。
+- 若初始任务过长导致 `[...pinned, note]` 本身已超过 `limit`（或传入的自定义 `Fallback` 未遵守预算），`bounded-fallback` 事件会标记 `exceeded: true`。
+- 只保证压缩后的 token 数量上界，不保证摘要质量或任务最终通过率。
+
+## 系统保证与非保证一览
+
+| 性质 | 是否保证 | 实现方式 |
+| :--- | :--- | :--- |
+| **外部副作用的能力隔离** | 保证 | 所有模型、工具、文件重读与脚本调用均强制经过 `guard()`。 |
+| **确定性前缀回放** | 保证 | `IOLog` 请求比对 + `stampAfter` 确定性时间戳 + `io.script` 原子回放。 |
+| **压缩后上下文体积上界** | 保证（可选开启） | 使用 `bounded(r, { limit })`，前提为 `messageTokens([task, note]) + overhead <= limit`。 |
+| **契约违约可观测** | 保证 | `defineCompaction` 每次触发均检验并记录 `compaction-violation`（`no-shrink`、`thrash`）。 |
+| **任意循环的静态停机证明** | 不保证 | 不可判定且依赖外部模型输出；在运行时由 `fuel`、`AbortSignal` 与容器超时约束。 |
+| **摘要质量或任务通过率** | 不保证 | 需通过基准实验实测检验（见[实验设计与进展](./running-and-experiments)）。 |

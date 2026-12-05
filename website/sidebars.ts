@@ -4,19 +4,43 @@ const sidebars: SidebarsConfig = {
   docsSidebar: [
     {
       type: 'category',
-      label: '入门与概念',
+      label: '快速入门',
       collapsed: false,
-      items: ['intro', 'concepts'],
+      items: ['intro', 'quickstart', 'foundations'],
     },
     {
       type: 'category',
-      label: '风格与工具',
+      label: '使用指南',
       collapsed: false,
-      items: ['styles', 'codemode', 'changing-the-loop'],
+      items: [
+        'guides/choose-and-combine-styles',
+        'guides/write-compaction',
+        'changing-the-loop',
+        'guides/bounded',
+        'codemode',
+        'guides/record-and-replay',
+        'guides/harbor',
+      ],
     },
     {
       type: 'category',
-      label: '理论、评测与背景',
+      label: '概念与内置 Style',
+      collapsed: false,
+      items: ['concepts', 'styles'],
+    },
+    {
+      type: 'category',
+      label: 'API 参考',
+      collapsed: false,
+      items: [
+        'reference/agent-and-core',
+        'reference/steps-and-helpers',
+        'reference/cli-and-logs',
+      ],
+    },
+    {
+      type: 'category',
+      label: '研究与背景',
       collapsed: false,
       items: ['theory', 'running-and-experiments', 'related-work'],
     },

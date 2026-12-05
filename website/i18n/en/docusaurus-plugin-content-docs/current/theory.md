@@ -1,112 +1,119 @@
 ---
 id: theory
-title: "Theory: what the DSL guarantees and what it cannot"
-sidebar_position: 6
+slug: /theory
+title: Theory
+description: What agent-loop-dsl guarantees, what static analysis cannot decide, and how runtime contracts bound context compaction.
 ---
 
-Writing agent loops and context compaction in full TypeScript removes custom syntax restrictions on control flow. At the same time, we need to state which properties the system guarantees and which properties cannot be decided statically before a run. Keeping that line clear helps attribute benchmark failures accurately and avoids overclaiming what static checks can prove during program search. This page covers capability isolation, undecidability of termination, runtime policies, and compaction contracts, noting what is in `src/` today and what is planned.
-
-## Why full TypeScript with capability isolation instead of a restricted AST
-
-Early prototypes of this project used a restricted abstract syntax tree (AST, the tree structure a compiler parses source code into) mini-language with fixed loop bounds. That approach was dropped because it could not naturally express best-of-n sampling, verify-before-done state, mid-run style switches, or sub-agent delegation. Extending a custom interpreter with new syntax nodes for each experiment slowed research down.
-
-Safety in `agent-loop-dsl` comes from capabilities handed in by the host, leaving TypeScript syntax unrestricted. Although a `Program` is written in Turing-complete TypeScript (able to express arbitrary computation and unbounded loops), it touches the outside world solely through `run.io` (`llm`, `tool`, and `readFile`). On the host side, `guard()` wraps `io` to enforce budgets, record and replay logs, and emit events. Benchmark graders such as Harbor test scripts run outside `io`, where no `Program` can reach them.
-
-Because `Program` is an async function taking `task` and `run`, all eight built-in styles compose like ordinary functions. Passing the outer `run` handle to sub-agents makes every nested call share the same budget and the same `IOLog` automatically. All four levels of loop changes on the previous page (tuning parameters, replacing one role, keeping cross-turn state, and running multi-stage programs via `dslh --program`) build on that function type.
-
-Runtime self-modification, where an agent rewrites its own `Program` mid-run, is not implemented yet. The planned host capability `proposeProgram(source)` will check candidate code with `tsc` first and return compiler errors as `err` values for the agent to fix. Validated programs will swap in at safe boundaries between tasks, or between turns via an outer `Program`. Candidate rewrites can then be compared by replaying recorded logs while the grader and budget stay on the host side.
-
-## Termination cannot be decided statically
-
-In computability theory, the halting problem (Turing, 1936) proved that no general algorithm can decide whether every program halts. Rice's theorem (Rice, 1953) generalized that limit: every non-trivial semantic property of programs in a Turing-complete language is undecidable. Properties such as "always halts", "calls `llm` at most `N` times", or "always compacts" cannot be decided statically across all valid TypeScript programs.
-
-A more direct obstacle applies to agents even on a five-line loop: when the loop exits depends on what the language model returns at runtime. Model the LLM as an external "oracle" (a black box returning a valid reply on each call). In `for (;;) { reply = think(); if (noToolCalls(reply)) return; ... }`, an adversarial oracle that includes a tool call in every reply makes the loop run forever.
-
-Any sound static analyzer (one that never mislabels an infinite loop as safe) inspecting program text alone must therefore answer "may not terminate". Termination is a joint property of `program x model x environment`, never a property of program text alone. Likewise, λA's termination theorem assumes oracle calls return and guarantees finitely many steps, without guaranteeing task completion.
+`agent-loop-dsl` embeds agent loops in full TypeScript, enforces capability boundaries at runtime through `guard()`, and expresses context-size guarantees as composable library combinators such as `bounded()`:
 
 ```ts
-// Whether this loop exits depends on io.llm outputs; source code alone cannot prove it halts
-for (;;) {
-  const reply = await ctx.io.llm({ system: ctx.system, messages, tools });
-  if (toolCalls(reply).length === 0) break;
-  const results = await runTools()(reply, ctx);
-  messages = [...messages, reply, ...results];
-}
-```
+import { agent, bounded, codexCompact } from "./src/dsl";
 
-Every classical route toward static termination proofs collapses into an explicit syntactic step bound when applied to oracle-driven loops. The first route uses restricted total languages, including the primitive-recursive LOOP language (Meyer & Ritchie, 1967), total functional programming (Turner, 2004), and structural recursion in Agda or Coq. λA's bounded fixpoint operator `fix_n` belongs here too, where `n` is fuel moved into syntax.
-
-The second route uses sound-but-incomplete termination provers, such as ranking functions (Floyd, 1967) and size-change termination (Lee, Jones & Ben-Amram, 2001). Modern automated tools include Terminator/T2 (Cook, Podelski & Rybalchenko, 2006) and AProVE. These provers need a well-founded decreasing measure in program state, and an oracle-driven exit test has none without an explicit counter, so they return "unknown".
-
-The third route is automatic amortized resource analysis (such as RAML, Hoffmann et al.), which also requires loop bounds determined by input structure. Against an oracle-driven loop, resource type systems cannot derive a finite bound either. Statically guaranteed termination and running until the task is done are incompatible: either the step bound sits in syntax, or enforcement happens at runtime.
-
-## From fixed fuel to a host policy layer (planned)
-
-Current `src/core/run.ts` (used in `pilot-v1`) enforces runtime termination with a flat `fuel` counter: each call through `guard` deducts 1 unit of fuel (default `3000`) and throws `OutOfFuel` when exhausted. That flat call count has four practical drawbacks. First, interactive users already have `Ctrl-C` (`AbortSignal`) and dislike hard cutoffs mid-task. Second, a `thinking: max` model call and a millisecond `ls` command cost the same 1 unit of fuel despite wide differences in time and cost. Third, benchmarks already impose per-task timeouts, and fourth, guaranteed termination from an arbitrary step cap has limited value on its own.
-
-The underlying architectural invariant is that every external side effect passes through the host-controlled `guard`. What `guard` enforces on each call can become a host-chosen policy (a planned refactor from `fuel` to a general `Budget` policy). Interactive sessions can default to no hard cap or pause and ask the user at a threshold. Benchmark runs can match official task timeouts or dollar caps, while unattended search and self-modification apply strict per-candidate hard stops. Because every call is recorded in `IOLog`, pause can act as a real checkpoint: save the log snapshot on pause, then replay to that point before resuming live calls.
-
-## What static analysis can do: guardedness instead of termination
-
-For users running agents, the useful property is controllability: keeping every run observable, interruptible, and budgetable. Drawing on productivity in coinduction (reasoning about ongoing systems that keep producing observable steps) and guarded recursion (Nakano, 2000), static checks can target "guardedness". Guardedness does not require halting, only that every loop iteration and recursive path perform at least one `io` call. Once every iteration enters `guard`, the host policy can intervene on every turn.
-
-```ts
-// Unguarded: pure CPU spin makes no io calls, so host guard never runs
-while (!done) {
-  attempts++;
-}
-
-// Guarded: each iteration makes at least one io call, so guard can intervene every turn
-while (!done) {
-  const reply = await ctx.io.llm({ system: ctx.system, messages, tools });
-  done = toolCalls(reply).length === 0;
-}
-```
-
-Guardedness closes the one hole left by capability isolation: a pure-CPU spin loop like `while (true) {}` with no `io` calls never enters `guard`. The planned defense (not yet in `src/`) pairs static AST warnings with a runtime backstop. At load time, the checker scans the TypeScript AST and warns if any loop body or recursion path lacks an `io` call. It also warns on cost multipliers (such as `bestOfTwo` doubling `llm` calls or `planAndDelegate` running up to 3 sub-agents times their turns) and obvious unbounded self-recursion. At runtime, running `Program` in a Worker thread with a watchdog timer catches any pure-CPU spin that slips past static warnings.
-
-| Layer | Properties and mechanism | Status |
-| :--- | :--- | :--- |
-| Static analysis (AST) | Guardedness on loops and recursion, cost-shape warnings, obvious unbounded recursion (sound, incomplete, warnings only) | Planned (not yet in `src/`) |
-| Runtime `guard` | Mediates every `llm`, `tool`, `script`, and `readFile` call; fuel cap, `AbortSignal`, record/replay, event tally | Implemented (`Budget` policy refactor planned) |
-| Search / self-mod host | Strict per-candidate budgets, replay-based comparison, external benchmark verifier | Planned |
-
-## Compaction contracts and the bounded combinator
-
-Unlike termination, "this compaction made the context smaller" is a single-step postcondition checkable right after a rewrite finishes. In `src/loop.ts`, only the emergency context-overflow branch requires shrinkage, while normal `remember` calls do not block non-shrinking outputs. Unit tests (`test/contracts.test.ts`) and empirical traces document four concrete counterexamples.
-
-First, when the newest turn exceeds `keepRecent`, `pi` removes very little and can even grow the context. One real run went only from `12.5k` to `11.7k`, still close to the trigger. Second, at small windows `claude-code` re-reading up to 5 files of 20,000 characters each can exceed input size. Third, compactions staying near the trigger cause near-every-turn re-compaction ("thrash"), and fourth, uncapped LLM summaries can emit long text.
-
-By Rice's theorem, proving shrinkage statically for an arbitrary `Rewrite` is undecidable, though individual operators have direct bounds. `mask` is monotone non-increasing when the placeholder is shorter than the replaced text, and `truncate` satisfies `|out| <= task + note + target * window`. Likewise, `summarize` and `askInContext` with `maxTokens` satisfy `|out| <= kept + maxTokens + wrapper`.
-
-Because edge cases in faithful styles are findings to report, `defineCompaction` checks two contracts whenever a compaction triggers (including when `rewrite` returns `msgs` unchanged) without blocking execution. It emits `"no-shrink"` when message-only estimates satisfy `messageTokens(after) >= messageTokens(before)`. When a token trigger is set, it emits `"thrash"` if `messageTokens(after) + overhead(before) >= trigger - 0.05 * window`. Violation counts and post-compaction window fractions are recorded under `contracts` in `summary.json`.
-
-When a run needs an enforced size bound, `src/steps/compaction/bounded.ts` provides the library combinator `bounded(r, { limit, fallback })` (CLI `--bounded <limit>`). It runs `r` first and checks whether `r` compacted on this turn. Compaction counts as triggered when an inner `defineCompaction` fired, `r` threw a non-fatal error, `ctx.overflow` is set, or a raw function without `defineCompaction` changed messages.
-
-Once triggered, `bounded` computes `size(out) = messageTokens(out) + overhead(input)`. If `size(out)` exceeds `limit` (`<= 1` window fraction, `> 1` tokens), it runs `keepNewest` on `r`'s original input under budget `limit - overhead` and emits `bounded-fallback`. `keepNewest` pins the task message plus a one-line marker and keeps the longest recent suffix of real turns from the input. If even the newest turn alone exceeds the budget, it binary-searches a character cap on that turn's tool outputs.
-
-```ts
-// Wrap any compaction step with bounded(), or pass --bounded 0.7 on the CLI
-import { agent, bounded, claudeCodeCompact } from "./dsl";
-
+// Whenever codexCompact fires, if messageTokens([task, note]) + overhead <= 0.6 * window,
+// then messageTokens(out) + overhead <= 0.6 * window.
 export default agent({
-  remember: bounded(claudeCodeCompact({ maxFiles: 5 }), { limit: 0.7 }),
+  remember: bounded(codexCompact({ threshold: 0.9 }), { limit: 0.6 }),
 });
 ```
 
-This construction yields a single-step proposition: let `pinned` be the task message (`ctx.task`, or the first user message), `note` be the marker, and `size(m) = messageTokens(m) + overhead(input)`. If `size([...pinned, note]) <= limit`, then for any `Rewrite` `r` (including uncapped summaries, throwing steps, or adversarial functions), every triggered compaction through `bounded(r, { limit })` satisfies `size(out) <= limit`. Either `r`'s own output already satisfies `size(out) <= limit` and is returned as is. Otherwise `keepNewest` runs and returns `[...pinned, note]` (within `limit` by assumption) or a suffix candidate that passed `tokens(candidate) <= limit - overhead`.
+## Capabilities Instead of Restricted Syntax
 
-Four conditions scope this proposition. First, `bounded` stays inactive on turns where `r` did not compact and `ctx.overflow` is unset (so chained non-compaction steps like `reflectOnErrors` do not trigger the fallback). Second, sizes use `pi`'s local estimator, which can differ slightly from a remote provider's tokenizer. Third, if the pinned task plus marker exceeds `limit`, `keepNewest` returns `[...pinned, note]` and sets `exceeded: true`. Fourth, bounding token count does not guarantee summary quality.
+Early prototypes of this project used a restricted AST language with syntactically bounded loops. That design was rejected because realistic loop modifications could not be expressed cleanly: spawning sub-agents, sampling best-of-`n` `think` candidates, holding closure state in `stop` to force a test run before finishing, or switching styles mid-task.
 
-These compaction contracts serve three research needs. First, they separate failures caused by lossy summaries from failures caused by non-shrinking or thrashing compactions. Second, they state a provable single-step guarantee in plain library code. Third, they guard future self-modification runs where an agent-written rewrite might fail to shrink context at all.
+Safety in `agent-loop-dsl` comes from **capabilities**, while expressiveness comes from full TypeScript:
 
-## Summary of what is and is not guaranteed
+- A `Program` touches the outside world exclusively through `run.io` (`llm`, `tool`, `readFile`, `script`).
+- `guard()` wraps `io` on the host side to enforce fuel limits, record `IOLog` entries, serve deterministic replays, and emit telemetry.
+- Benchmark evaluators (such as Harbor's verifier) live outside `io`, so candidate programs cannot inspect or tamper with grading.
+- Because `Program = (task, run) => Promise<Result>`, styles compose like ordinary async functions over the same `run.io` (see [Change the Loop](./changing-the-loop)).
 
-Combining capability isolation, runtime mediation, and compaction contracts defines the exact scope of what `agent-loop-dsl` guarantees. Analysis scripts report contract violations alongside task rewards so failures from dropped facts can be separated from overflows or thrashing. Passing `--bounded` also lets experiments compare faithful product compaction directly against bounded compaction.
+**Planned (not yet implemented): runtime self-modification.** Allowing an agent to propose edits to its own `Program` is planned via a host capability `proposeProgram(source)` that runs `tsc` (returning diagnostics on failure), swaps programs only between tasks or turns, and evaluates candidates via counterfactual replay on recorded logs while keeping budgets and verifiers on the host.
 
-| Area | Guaranteed | Not guaranteed |
+## Termination Cannot Be Decided Statically
+
+In a Turing-complete language like TypeScript, static analyzers cannot decide whether an arbitrary agent program halts, calls `io.llm` at most `N` times, or always compacts history (Turing, 1936; Rice, 1953).
+
+For coding agents, a sharper obstacle applies even to the standard 5-line `while` loop:
+
+```ts
+for (let turn = 1; ; turn++) {
+  const reply = await r.think(await r.view(messages, ctx), ctx);
+  const results = await r.act(reply, ctx);
+  if (r.stop({ reply, results, messages, turn })) return;
+}
+```
+
+Whether `noToolCalls(reply)` ever holds depends on the outputs of an external language model. Modeling the LLM as an arbitrary oracle, an adversarial oracle that emits a tool call on every turn makes the loop run forever. Any **sound** static analyzer inspecting program text alone must therefore report "may not terminate." Termination is a property of `program × model × environment`, never of program syntax alone.
+
+Every formal route to a static termination proof collapses into placing a syntactic step counter into the language:
+
+- **Restricted total languages**: Primitive-recursive LOOP programs (Meyer & Ritchie, 1967), total functional programming (Turner, 2004), structural recursion in Coq or Agda, and λA's bounded fixpoint `fix_n` all guarantee termination by requiring a finite syntactic bound `n` (which moves runtime fuel into syntax and bounds step count without guaranteeing task completion).
+- **Sound-but-incomplete termination provers**: Ranking functions (Floyd, 1967), size-change termination (Lee, Jones, & Ben-Amram, 2001), and Terminator/T2 (Cook, Podelski, & Rybalchenko, 2006) require a well-founded decreasing measure over program state. Because an agent loop exits on an oracle output, no decreasing measure exists unless you add an explicit counter.
+- **Amortized resource analysis**: Resource-aware type systems such as RAML (Hoffmann et al.) likewise require statically bounded loop iterations and give no finite bound for oracle-driven loops.
+
+Consequently, "statically guaranteed to stop" and "work until the task is done" cannot hold simultaneously: either a step bound is written in syntax, or termination is governed by runtime policy.
+
+## From `fuel` to a Host Policy Layer
+
+At current HEAD, `guard()` bounds execution with **`fuel`** (default `3000`): every call to `llm`, `tool`, `readFile`, `script`, or a nested tool inside a script consumes 1 unit, throwing `OutOfFuel` (exit code `2`) and closing any active QuickJS sandbox when exhausted.
+
+Call-count fuel is a blunt instrument: interactive users already have `Ctrl-C` (`AbortSignal`), benchmarks enforce per-task wall-clock timeouts, and charging 1 unit treats a long reasoning call identically to `ls`. The durable invariant is that **every external effect crosses `guard()`**.
+
+**Planned evolution (not yet implemented)**: Replace raw `fuel` with a configurable `Budget` policy in `guard()` supporting token, USD cost, wall-time, and call limits. Interactive runs can run unbounded or pause-and-ask (resuming from the recorded `IOLog` checkpoint), benchmarks match official task timeouts, and only unattended search or self-modification enforces strict per-candidate hard stops.
+
+## What Static Analysis Can Check: Guardedness
+
+Instead of static termination, the useful static property for agent programs is **guardedness**: every loop iteration and recursive path performs at least one `io` call, inspired by productivity in coinduction and guarded recursion (Nakano, 2000).
+
+Guardedness closes the single bypass in capability gating: a pure spin loop `while (true) {}` makes zero `io` calls and never enters `guard()`.
+
+| Mechanism | Status | What it checks or enforces |
 | :--- | :--- | :--- |
-| Side effects and grading | Every `llm`, `tool`, `script`, and `readFile` call goes through host `guard`; programs cannot reach external verifiers | Which files shell commands edit inside `--cwd` (isolated by container sandboxing) |
-| Reproducibility | Given the same `IOLog`, replay returns identical responses and event counts up to the first diverged request | Identical outputs from live model APIs across separate network runs |
-| Termination and control | Every `io` call is bounded by runtime `guard` fuel and `AbortSignal`; with planned guardedness, every iteration is interruptible | Static termination proofs (undecidable); solving the coding task before fuel runs out |
-| Context size | With `bounded(r, { limit })` and pinned task `<= limit`, every triggered compaction satisfies `size(out) <= limit`; default mode logs all `no-shrink` and `thrash` violations | Context growth on turns where `r` does not trigger; exact match with remote tokenizers; summary quality or task success |
+| **Host `guard()`** | Implemented | Fuel cap (`OutOfFuel`), `AbortSignal`, deterministic `IOLog` record/replay, typed events. |
+| **AST guardedness & cost-shape lint** | Planned | Sound, incomplete static warnings when a loop/recursion path lacks an `io` call, or when a role multiplies calls per turn (such as `bestOfTwo`). |
+| **Worker watchdog** | Planned | Host-side wall-clock termination backstop for unguarded synchronous loops. |
+
+## Compaction Contracts and `bounded()`
+
+In `src/loop.ts`, only the overflow-recovery path enforces shrinkage (`messageTokens(compacted) < messageTokens(messages)` and at most 2 consecutive overflows, returning `reason: "context_overflow"` otherwise). On ordinary `remember` turns, faithful built-in styles are never blocked when they fail to shrink, because those failures are empirical behaviors worth measuring:
+
+- **`pi`**: When the newest single turn exceeds `keepRecent`, `findCutPoint` can leave the context nearly unchanged (in a real 16K run, `pi` compacted `12.7K -> 11.9K` tokens against a `12.3K` trigger, thrashing on the next turn).
+- **`claude-code`**: Re-reading up to 5 files × `20_000` characters via `io.readFile` can exceed the pre-compaction size on small context windows.
+- **`swe-agent`**: Because `maskObservations({ keepLast: 5 })` keeps 5 full outputs unmasked, 5 large outputs alone can exceed a tight window (`107K` tokens at a `64K` window in `pilot-v2`, motivating [`swe-agent-bounded`](./styles#swe-agent-bounded)).
+- **Uncapped LLM summaries**: Any summarization step without `maxTokens` can emit a long response.
+
+Unlike termination, "compaction shrank the context" is a single-step postcondition checkable at runtime in `O(msgs.length)` time. `defineCompaction` checks two contracts whenever a compaction fires and emits `compaction-violation` events without altering the result:
+
+1. **`no-shrink`**: `messageTokens(after) >= messageTokens(before)`.
+2. **`thrash`**: `messageTokens(after) + overhead(before) >= trigger - δ`, where `δ = margin * window` (default `5%` of `window`), checked for steps with a token `trigger`.
+
+Individual deterministic operators also satisfy structural bounds: `mask` is monotone non-increasing whenever its placeholder is shorter than the replaced tool output; `truncate` outputs at most `task + note + target * window`; and `summarize` / `askInContext` with `{ maxTokens }` cap visible summary text at `maxTokens` tokens.
+
+### Proposition (`bounded`)
+
+Let `pinned` be the run's task message (`ctx.task`, or the first user message), `note` be `keepNewest`'s one-line marker, and `overhead = overhead(input)` (the gap between provider-anchored `tokens(input)` and `messageTokens(input)`).
+
+> **Proposition.** If `messageTokens([...pinned, note]) + overhead <= limit`, then for **any** `Rewrite` `r` (including LLM summaries, custom code, non-shrinking rewrites, or rewrites that throw non-fatal errors), on every turn where `r` compacts:
+>
+> `messageTokens(bounded(r, { limit })(msgs)) + overhead <= limit`
+
+**Proof sketch**: `bounded()` returns `r`'s output only when `messageTokens(out) + overhead <= limit`. Otherwise it runs `keepNewest` on `r`'s input with budget `limit - overhead`. Because `note` is stamped after all messages (`stampAfter`), `tokens(candidate) === messageTokens(candidate)` (no earlier reply anchors usage), so every suffix tested by `keepNewest` (and by `newestTurnCut`) satisfies `messageTokens(fixed) <= limit - overhead`, falling back to `[...pinned, note]`, which fits by assumption.
+
+**Scope limits**:
+
+- Covers only turns where `r` compacted (`bounded()` never compacts on idle turns).
+- Measured in `pi-ai`'s estimator (`messageTokens` + current-turn `overhead`), which may differ slightly from the provider's next-turn tokenizer count.
+- Emits `exceeded: true` on `bounded-fallback` if `[...pinned, note]` itself exceeds `limit`, or if a user-supplied custom `Fallback` exceeds `limit - overhead`.
+- Guarantees token size only, never summary fidelity or task completion.
+
+## Summary of Guarantees
+
+| Property | Guaranteed? | How |
+| :--- | :--- | :--- |
+| **Capability isolation of side effects** | Yes | All model, tool, file-read, and script calls pass through `guard()`. |
+| **Deterministic prefix replay** | Yes | `IOLog` request matching + `stampAfter` timestamps + atomic `io.script` replay. |
+| **Post-compaction size ceiling** | Yes (opt-in) | `bounded(r, { limit })` when `messageTokens([task, note]) + overhead <= limit`. |
+| **Contract violation visibility** | Yes | `defineCompaction` emits `compaction-violation` (`no-shrink`, `thrash`) on every firing. |
+| **Static termination of arbitrary loops** | No | Undecidable / oracle-dependent; bounded at runtime by `fuel`, `AbortSignal`, and timeouts. |
+| **Summary quality or task success** | No | Measured empirically on benchmarks (see [Experiments](./running-and-experiments)). |

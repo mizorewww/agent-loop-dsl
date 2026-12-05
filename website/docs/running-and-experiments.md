@@ -1,116 +1,51 @@
 ---
 id: running-and-experiments
-title: 运行、日志与评测实验
-sidebar_position: 7
+slug: /running-and-experiments
+title: 实验设计与进展
+description: FrontierHarness Eval 上的受控实验设计、前期试跑观察到的工程现象，以及当前运行状态。
 ---
 
-除了作为 TypeScript 库被导入，本仓库还提供用于单题调试、离线重放与容器评测的命令行工具。你可以用 `dslh` 在本地目录跑通单个任务、查看结构化日志，或把外部调用录制成重放文件。批量跑基准测试时，`harbor/` 适配器会把 Linux 可执行文件送入隔离的 Docker 容器沙箱中执行。
+本页记录用于在受控条件下对比各 compaction 策略的实验设计、开发阶段试跑发现的具体现象，以及当前评测任务的运行进度。如果你需要了解命令行录制回放或容器评测的操作步骤，请参阅[录制与回放运行](./guides/record-and-replay)与[在 Harbor 上评测](./guides/harbor)。
 
-## 构建与运行 dslh 命令行工具
-
-本地安装依赖后，直接运行 `bun src/cli.ts` 即可启动。针对未预装 Bun 的容器，`bun run build` 编译本机二进制，`bun run build:linux` 则交叉编译 `x64` 与 `arm64` Linux 二进制。为支持单文件下的代码模式，`src/lib/sandbox.ts` 内嵌了 QuickJS 的 WebAssembly 文件，`package.json` 也把 `src/codemode-worker.ts` 一同打包。
-
-`--model` 参数支持两种格式。传入 `provider/id` 时，运行器会在 `pi-ai` 内置目录中查找对应厂商，并从环境变量读取接口密钥。传入裸模型名（或 `ollama/<id>`）时，它连接由 `--base-url` 或 `OLLAMA_BASE_URL` 指定的兼容 OpenAI 接口，并读取对应密钥环境变量。对推理模型，`src/pi.ts` 配置了 `thinkingLevelMap`，使 `--thinking xhigh` 与 `max` 原样发给服务端而不被降为 `high`。
-
-```bash
-# 编译本机与 Linux 容器使用的单文件可执行程序
-bun run build
-bun run build:linux
-
-# 运行单次任务：开启 bounded 上界保护，同时将外部 IO 录制到 trace.json
-bun --env-file=.env src/cli.ts \
-  --style claude-code \
-  --model deepseek-v4.1-flash:1017 \
-  --instruction task.md \
-  --cwd ./repo \
-  --window 65536 \
-  --thinking max \
-  --bounded 0.75 \
-  --log runs/claude-code-demo \
-  --record runs/claude-code-demo/trace.json
-
-# 离线重放刚才的运行：在请求未发生分叉前不访问网络也不执行终端命令
-bun src/cli.ts \
-  --style claude-code \
-  --instruction task.md \
-  --window 65536 \
-  --replay runs/claude-code-demo/trace.json
+```python title="受控实验因子矩阵（harbor/job_config.py）"
+# 所有实验组保持固定：
+#   dataset  = "frontier-harness-eval/frontier-harness-eval@v1.1.0"  # 共 62 道题
+#   model    = "deepseek-v4.1-flash:1017"
+#   thinking = "max", fuel = 3000, system = CODING_AGENT
+#   tools    = [bash, read, edit, write]  # 统一使用 direct 工具模式
+#
+# 实验自变量（view、remember 与触发线）：
+#   style    in ["pi", "codex", "claude-code", "swe-agent", "gemini-cli", "plan-execute"]
+#   window   in [65536, 1048576]          # 紧凑压缩窗口 vs 1M 极少压缩对照组
+#   bounded  in ["none", 0.6]             # 忠实复现上游行为 vs 强制体积上界
 ```
 
-| 参数 / 退出码 | 默认值 | 含义说明 |
-| :--- | :--- | :--- |
-| `--style <name>` | 二选一必填 | 内置风格：`pi`、`codex`、`claude-code`、`swe-agent`、`gemini-cli`、`plan-execute`、`pi-codemode`、`swe-agent-codemode` |
-| `--program <file.ts>` | 二选一必填 | 自定义程序路径（导出 `default: Program` 或 `program(dsl): Program`） |
-| `--instruction <file>` | 必填 | 存放任务说明文本的文件路径 |
-| `--model <spec>` | `glm-5.3-flash` | 模型标识（裸 ID 连接兼容 OpenAI 的 Ollama 接口，`provider/id` 查找内置目录） |
-| `--window <N>` | `131072` | 压缩触发器度量所用的目标上下文窗口词元数 |
-| `--fuel <N>` | `3000` | 单次运行允许的最大外部 `io` 调用次数 |
-| `--thinking <level>` | `max` | 推理档位：`off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`（作用于全部模型调用） |
-| `--tools <mode>` | 风格默认值 | 覆盖工具模式：`direct`、`codemode-on`、`codemode-only` |
-| `--bounded <limit>` | 默认关闭 | 用 `bounded()` 包裹 `remember` 阶段（`<= 1` 为窗口比例，`> 1` 为词元数） |
-| `--log <dir>` | 默认关闭 | 写入 `events.jsonl`、`summary.json` 与 `session/` 会话记录的目录 |
-| `--cwd <dir>` | 当前目录 | 四个编程工具执行命令和读写文件的工作目录 |
-| `--base-url <URL>` | 环境变量或 Ollama | 覆盖兼容 OpenAI 接口的服务端基础地址 |
-| `--timeout-ms <N>` | 无限制 | 单次 HTTP 模型请求的超时毫秒数 |
-| `--record` / `--replay` | 默认关闭 | 将 `IOLog` 写入指定 JSON 文件，或读取该文件执行确定性重放 |
-| 退出码 `0` / `2` / `130` / `1` | 无 | `0` 正常返回（`completed` 或 `context_overflow`）；`2` 燃料耗尽；`130` 信号中断；`1` 运行报错；`64` 参数错误 |
+## 受控实验设计
 
-## 日志目录结构与统计指标
+现成的开源或商业编程 harness 往往同时绑定了各自不同的提示词、工具实现、重试逻辑与 context compaction，直接跑分很难分清差异究竟来自 compaction 还是工具细节。
 
-指定 `--log <dir>` 后，运行器会在该目录下生成三类文件。第一类 `events.jsonl` 采用每行一条 JSON 的 JSONL 格式，按相对毫秒数 `t` 顺序记录全部事件。记录的事件涵盖启动配置、模型用量、工具与脚本执行、网络重试，以及压缩、契约违约和有界兜底。
+本项目的基准实验将底层运行条件全部固定：
 
-第二类 `summary.json` 在进程退出时写出，汇总总耗时、轮数、燃料、`peakContextTokens` 与费用。其中 `compactions` 列出 `remember` 压缩记录，`contracts` 统计违约与兜底次数，而 `codemode` 统计脚本调用与过滤比值。第三类 `session/*.jsonl` 由 `SessionManager` 写入，保存每轮提交的原始消息和每次压缩后的完整上下文快照。
+- **评测基准**：[FrontierHarness Eval](https://frontierharness.org) `v1.1.0`（共 `62` 道终端编程题，通过 Harbor 在独立 Docker 容器内执行并判分）。
+- **模型与推理配置**：统一通过 Ollama Cloud 的兼容 OpenAI 接口调用 `deepseek-v4.1-flash:1017`，固定开启 `thinking: "max"` 与 `fuel: 3000`。
+- **共享底座**：所有 style 共用完全一致的 `CODING_AGENT` system prompt 和四个 `pi-coding-agent` 工具（`bash`、`read`、`edit`、`write`）。
+- **双窗口对照**：将频繁触发压缩的 `--window 65536`（`64K`）与几乎不触发压缩的 `--window 1048576`（`1M`）配对，单独剥离出 compaction 带来的准确率变化与成本节省。
+- **统计与剔除规则（`analysis/summarize.py`）**：
+  - **有效计分（scored）与基础设施故障（infra）**：评分器正常产出得分，或因 agent 自身原因失败（非零退出码、agent 超时、`context_overflow`、`out_of_fuel`，记为 `0` 分）的试验均纳入计分；因 Docker 拉取/启动异常、评分器下载超时或模型接口 `5xx`/`429`/网络断连中断的试验归为 `infra`，在同槽位有计分结果时自动剔除。
+  - **成本核算**：基于 `events.jsonl` 按 `deepseek-v4.1-flash` 单价（未缓存输入 `$0.30`、缓存读取 `$0.006`、输出 `$1.20` / 百万 token）分别核算 agent loop 与 compaction 摘要的模型开销。
+  - **契约健康度**：统计 `no-shrink` 与 `thrash` 违约次数、`boundedFallbacks` 兜底次数以及压缩后平均窗口占比 `meanPostFraction`。
 
-```json
-{
-  "style": "claude-code",
-  "bounded": 0.75,
-  "window": 65536,
-  "thinking": "max",
-  "exit": "completed",
-  "turns": 18,
-  "fuelUsed": 41,
-  "peakContextTokens": 58420,
-  "compactionCount": 1,
-  "projections": 0,
-  "contracts": {
-    "violations": { "no-shrink": 0, "thrash": 0 },
-    "viewViolations": { "no-shrink": 0, "thrash": 0 },
-    "boundedFallbacks": 0,
-    "boundedExceeded": 0,
-    "viewBoundedFallbacks": 0,
-    "postFractions": [0.312],
-    "meanPostFraction": 0.312
-  }
-}
-```
+## 单题试跑中的前期观察
 
-## 用 Harbor 在本地容器运行 FrontierHarness Eval
+在实现与单题冒烟测试阶段，日志已经捕捉到三类促使我们完善监控指标的真实行为：
 
-`harbor/dslh_agent.py` 对接 [Harbor](https://pypi.org/project/harbor/) 框架，在本地 Docker 容器中运行 [FrontierHarness Eval](https://frontierharness.org) v1.1。容器启动后，适配器先检查架构类型，把宿主机 `dist/` 下对应的 Linux 二进制上传到 `/usr/local/bin/dslh`。接着它写入题目文件，通过进程环境变量传入模型服务地址与密钥，并在运行结束后把 `/logs/agent/dslh` 拷回宿主机试验目录。
+1. **忠实 style 的压缩抖动（16K 窗口下的 `pi`）**：在 `16_384` 小窗口试跑中，`pi` 在触发线 `12.3K` 处仅把上下文从 `12.7K` 压到 `11.9K` token，落在 5% 防抖余量之内并触发了 `thrash` 违约事件。
+2. **为什么 `keepNewest` 必须保留最新一轮**：`bounded()` 早期的兜底实现只保留 `[task, note]`。在一次真实运行中，丢失最新一轮导致模型在 18 轮里把同一个大文件重复读取了 9 次；改为保留最新完整轮次（超长时二分截断其工具输出）后消除了重复重读。
+3. **`codemode` 默认未主动过滤输出**：在使用 `deepseek-v4.1-flash:1017` 的冒烟运行中，模型编写的脚本几乎原样打印了嵌套工具返回的内容（`outputToNestedRatio` 接近 `1.0`），虽减少了轮次往返，尚未直接节省上下文体积。
 
-快速验证单题可使用 `harbor/run.sh`，它包含参考解测试 `oracle`、不调模型的流程自检 `stub`、单题测试 `smoke` 和顺序网格 `grid`。同时评测多种风格或窗口时，可用 `harbor/job_config.py` 生成单份合并配置交给 `harbor run -c`（支持 `--tools` 与 `--bounded` 因子）。合并作业让所有风格共享同一个并发池，避免慢题占住槽位，并自动放行 `ollama.com` 以支持限制公网的题目。评测完成后，运行 `analysis/summarize.py` 即可汇总各试验目录的得分、成本与契约违约表。
+## 当前实验进度
 
-```bash
-# 1. 编译 Linux 二进制并运行单题快速验证
-bun run build:linux
-MODEL=deepseek-v4.1-flash:1017 STYLE=pi WINDOW=65536 harbor/run.sh smoke 'terminal-bench/regex-log'
+目前正式对比实验仍在运行中，暂不对各 style 的优劣下任何结论：
 
-# 2. 生成多风格共享并发池的 Harbor 配置并启动评测
-uv run --no-project harbor/job_config.py \
-  --job-name exp-w64k \
-  --model deepseek-v4.1-flash:1017 \
-  --styles pi codex claude-code swe-agent gemini-cli plan-execute \
-  --windows 65536 \
-  --thinking max \
-  --concurrency 6 > /tmp/exp-w64k.json
-
-set -a; source .env; set +a
-PYTHONPATH=harbor harbor run -c /tmp/exp-w64k.json -y
-```
-
-## 实验设计与前期试跑（Pilot v1）记录
-
-计划中的主实验统一采用 `deepseek-v4.1-flash:1017` 模型，并全程开启 `thinking: max`。评测覆盖 FrontierHarness Eval v1.1 的 62 道编程题，各风格共用相同的系统提示词与四个工具。实验将 `64K` 紧凑窗口与很少压缩的 `1M` 对照窗口配对，测量通过率、费用、缓存命中率及契约违约数。
-
-在合入代码模式与 `bounded` 之前，项目曾运行过一次小规模试跑（`pilot-v1`），随后暂停以完成功能补充。试跑期间跑完评分的两道短题（`log-summary-date-ranges` 与 `fix-git`）取得了 `12/12` 全部通过。这两道题的峰值上下文均低于 `29K` 词元而未触发 `remember` 压缩，只有较长的 `batched-eval-parity` 在超时或取消前多次触发了压缩。试跑还发现两个作业叠加到约 20 路并发时会触发 Ollama 的 HTTP `429` 限流。因此后续正式运行将并发度控制在 `8` 以内，目前尚未对各风格优劣作结论。
+- **`pilot-v1`（已暂停）**：在合入 `codemode` 与 `bounded()` 之前，于 `--window 65536`（`thinking: max`，提交 `1571b92`）启动过一次小规模试跑，随后按计划暂停以补齐功能。暂停前完成评分的两道短题（`log-summary-date-ranges` 与 `fix-git`，共 `12` 个有效计分试验）全部通过（`12/12`），峰值上下文均低于 `29K` token，未触发 `remember` 压缩（其中 `swe-agent` 因每轮滑动 `view` 遮盖窗口，缓存命中率约为 `40.5%`，其余仅追加消息的轮次为 `81%` 至 `91.5%`；较长的 `batched-eval-parity` 在取消前多次触发了压缩）。同时发现两个作业叠加至约 20 路并发容器时会触发服务端 HTTP `429` 限流。
+- **`pilot-v2`（正在运行）**：基于提交 `44235d1`，目前正在 FrontierHarness 全部 `62` 道题、六个核心 style（`pi`、`codex`、`claude-code`、`swe-agent`、`gemini-cli`、`plan-execute`）上以 `--window 65536`、`thinking: max`、`fuel: 3000` 运行合并并发池作业，并将并发数控制在 `n_concurrent_trials = 8` 以规避限流。完整结果将在整批试验跑完并完成判分后公布。

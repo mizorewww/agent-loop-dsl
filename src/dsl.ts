@@ -10,6 +10,8 @@ export * from "./steps/view/show-plan";
 export * from "./steps/think/llm";
 export * from "./steps/act/run-tools";
 export * from "./steps/stop/no-tool-calls";
+export * from "./steps/tools/direct";
+export * from "./steps/tools/codemode";
 export * from "./steps/remember/reflect-on-errors";
 export * from "./steps/compaction/mask-observations";
 export * from "./steps/compaction/truncate";

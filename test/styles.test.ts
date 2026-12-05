@@ -3,7 +3,7 @@ import { styles } from "../src/styles";
 import { textOf } from "../src/lib/msg";
 import { fakeIO, run } from "./fake";
 
-const destructive = ["pi", "codex", "claude-code", "gemini-cli", "openhands", "plan-execute"];
+const destructive = ["pi", "codex", "claude-code", "gemini-cli", "openhands", "plan-execute", "pi-codemode"];
 
 describe("styles on a scripted agent", () => {
   for (const [name, main] of Object.entries(styles)) {

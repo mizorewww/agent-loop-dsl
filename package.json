@@ -2,13 +2,15 @@
   "name": "agent-loop-dsl",
   "type": "module",
   "private": true,
-  "bin": { "dslh": "src/cli.ts" },
+  "bin": {
+    "dslh": "src/cli.ts"
+  },
   "scripts": {
     "dslh": "bun src/cli.ts",
     "typecheck": "tsc --noEmit -p .",
     "test": "bun test",
-    "build": "bun build --compile src/cli.ts --outfile dist/dslh",
-    "build:linux": "bun build --compile --target=bun-linux-x64 src/cli.ts --outfile dist/dslh-linux-x64 && bun build --compile --target=bun-linux-arm64 src/cli.ts --outfile dist/dslh-linux-arm64",
+    "build": "bun build --compile --root . src/cli.ts src/codemode-worker.ts --outfile dist/dslh",
+    "build:linux": "bun build --compile --root . --target=bun-linux-x64 src/cli.ts src/codemode-worker.ts --outfile dist/dslh-linux-x64 && bun build --compile --root . --target=bun-linux-arm64 src/cli.ts src/codemode-worker.ts --outfile dist/dslh-linux-arm64",
     "build:all": "bun run build && bun run build:linux"
   },
   "dependencies": {

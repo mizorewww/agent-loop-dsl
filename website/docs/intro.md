@@ -5,7 +5,7 @@ title: 简介
 description: 用小型、可组合的 TypeScript 函数表达、组合与评测编程 agent loop 和 context compaction。
 ---
 
-`agent-loop-dsl` 是一个基于 [`pi-sdk`](https://github.com/badlogic/pi-mono) 的 TypeScript 工具库，用来把编程 agent 的 loop 与 context compaction 策略写成小型、可组合的函数。
+`agent-loop-dsl` 是一个基于 [`pi-sdk`](https://github.com/earendil-works/pi) 的 TypeScript 工具库，用来把编程 agent 的 loop 与 context compaction 策略写成小型、可组合的函数。
 
 只需几行代码，就能把一个常见的编程 harness（如 Pi、Codex、Claude Code、Gemini CLI 或 SWE-agent）表达为一个 **style**：
 

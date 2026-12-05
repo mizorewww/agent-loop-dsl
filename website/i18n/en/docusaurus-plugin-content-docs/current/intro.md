@@ -5,7 +5,7 @@ title: Introduction
 description: Express, compose, and evaluate coding-agent loops and context compaction in TypeScript.
 ---
 
-`agent-loop-dsl` is a TypeScript toolkit built on [`pi-sdk`](https://github.com/badlogic/pi-mono) for expressing coding-agent loops and context compaction strategies as small, composable functions.
+`agent-loop-dsl` is a TypeScript toolkit built on [`pi-sdk`](https://github.com/earendil-works/pi) for expressing coding-agent loops and context compaction strategies as small, composable functions.
 
 A coding-agent harness (such as Pi, Codex, Claude Code, Gemini CLI, or SWE-agent) takes only a few lines to express as a **style**:
 

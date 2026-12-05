@@ -12,7 +12,7 @@ import { direct } from "./steps/tools/direct";
 import { codemode } from "./steps/tools/codemode";
 import { tokens } from "./lib/compaction";
 import { toolCalls, user } from "./lib/msg";
-import { piWorld, resolveModel } from "./pi";
+import { baseUrlFrom, piWorld, resolveModel } from "./pi";
 
 const USAGE = `dslh --style <${Object.keys(dsl.styles).join("|")}> | --program <file.ts>
      --instruction <file> [--model glm-5.3-flash | provider/id] [--window 131072] [--fuel 3000]
@@ -110,7 +110,7 @@ let result: Result | undefined, exit = "error", code = 1, error: string | undefi
 let io: ReturnType<typeof guard> | undefined;
 
 try {
-  const baseUrl = a["base-url"] ?? process.env.OLLAMA_BASE_URL ?? process.env.OPENAI_BASE_URL ?? "https://ollama.com/v1";
+  const baseUrl = baseUrlFrom(a["base-url"]);
   const { models, model } = resolveModel(a.model!, { baseUrl });
   const world = piWorld({
     models, model, cwd, thinking, timeoutMs: a["timeout-ms"] ? Number(a["timeout-ms"]) : undefined,

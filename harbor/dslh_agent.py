@@ -8,7 +8,7 @@ run: writes the task instruction to a file and runs
 
     dslh --style S --instruction F --model M --window N --log /logs/agent/dslh --cwd $PWD
 
-with OLLAMA_API_KEY / OLLAMA_BASE_URL passed through from the host env.
+with OPENAI_API_KEY / OPENAI_BASE_URL (or the older OLLAMA_API_KEY / OLLAMA_BASE_URL) passed through from the host env.
 /logs/agent is Harbor's agent log dir and is synced to <trial>/agent/ on the host.
 
 Agent kwargs (`--ak key=value`), each falling back to an env var:
@@ -39,7 +39,8 @@ REPO = Path(__file__).resolve().parent.parent
 REMOTE_BIN = "/usr/local/bin/dslh"
 STATE = "/tmp/dslh-harbor"
 LOG_SUBDIR = "dslh"
-PASSTHROUGH_ENV = ("OLLAMA_API_KEY", "OLLAMA_BASE_URL")
+# OPENAI_* are the primary names; OLLAMA_* are kept as fallbacks for older .env files (dslh reads OPENAI_* first).
+PASSTHROUGH_ENV = ("OPENAI_API_KEY", "OPENAI_BASE_URL", "OLLAMA_API_KEY", "OLLAMA_BASE_URL")
 ARCH_SUFFIX = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}
 
 

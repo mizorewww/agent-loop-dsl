@@ -18,11 +18,20 @@ import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { convertToLlm, createCodingTools, createReadTool } from "@earendil-works/pi-coding-agent";
 import type { LLMOptions, ToolResult, World } from "./core/types";
 
+/** Env vars for the OpenAI-compatible endpoint, in order; the OLLAMA_* names are kept as fallbacks for older setups. */
+export const API_KEY_ENV = ["OPENAI_API_KEY", "OLLAMA_API_KEY"];
+export const BASE_URL_ENV = ["OPENAI_BASE_URL", "OLLAMA_BASE_URL"];
+export const DEFAULT_BASE_URL = "https://ollama.com/v1";
+
+/** The endpoint: an explicit --base-url, else the first set BASE_URL_ENV var, else DEFAULT_BASE_URL. */
+export const baseUrlFrom = (flag: string | undefined, env: Record<string, string | undefined> = process.env) =>
+  flag ?? BASE_URL_ENV.map((k) => env[k]).find((v) => v) ?? DEFAULT_BASE_URL;
+
 export const DEFAULT_RETRY: RetryPolicy = { enabled: true, maxRetries: 4, baseDelayMs: 2000 };
 
 /**
  * "provider/id" from pi's catalog (key from the provider's usual env var), or a bare id / "ollama/<id>" on the
- * OpenAI-compatible endpoint at `baseUrl` (key from OLLAMA_API_KEY, else OPENAI_API_KEY).
+ * OpenAI-compatible endpoint at `baseUrl` (key from OPENAI_API_KEY, else the older OLLAMA_API_KEY).
  */
 export function resolveModel(spec: string, o: { baseUrl: string; contextWindow?: number; maxTokens?: number }): { models: MutableModels; model: Model<Api> } {
   const models = builtinModels();
@@ -43,7 +52,7 @@ export function resolveModel(spec: string, o: { baseUrl: string; contextWindow?:
   };
   models.setProvider(createProvider({
     id: "ollama", name: "Ollama", baseUrl: o.baseUrl, models: [model], api: openAICompletionsApi(),
-    auth: { apiKey: envApiKeyAuth("Ollama API key", ["OLLAMA_API_KEY", "OPENAI_API_KEY"]) },
+    auth: { apiKey: envApiKeyAuth("OpenAI-compatible API key", API_KEY_ENV) },
   }));
   return { models, model };
 }

@@ -207,5 +207,5 @@ type IOLog = {
 import { DEFAULT_RETRY, piWorld, resolveModel, withThinking, type PiWorldOptions } from "./src/pi";
 ```
 
-- `resolveModel(spec: string, o: { baseUrl: string; contextWindow?: number; maxTokens?: number })`：形如 `"provider/id"` 时从 `pi-ai` 内置模型目录解析；裸模型 ID 或 `"ollama/<id>"` 则在 `o.baseUrl` 上构造兼容 OpenAI 接口的 `"ollama"` provider（默认 `contextWindow: 1_048_576`、`maxTokens: 131_072`，依次读取 `OLLAMA_API_KEY` 或 `OPENAI_API_KEY`）。
+- `resolveModel(spec: string, o: { baseUrl: string; contextWindow?: number; maxTokens?: number })`：形如 `"provider/id"` 时从 `pi-ai` 内置模型目录解析；裸模型 ID 或 `"ollama/<id>"` 则在 `o.baseUrl` 上构造兼容 OpenAI 接口的 `"ollama"` provider（默认 `contextWindow: 1_048_576`、`maxTokens: 131_072`，依次读取 `OPENAI_API_KEY` 或旧名 `OLLAMA_API_KEY`）。
 - `piWorld(o: PiWorldOptions): World`：以 `o.cwd` 为工作目录创建绑定四个编程工具（`read`、`bash`、`edit`、`write`）的 `World`，内置 `retryAssistantCall` 重试策略（`DEFAULT_RETRY = { enabled: true, maxRetries: 4, baseDelayMs: 2000 }`）、单次请求超时 `timeoutMs` 以及全局 `thinking` 档位（设为 `"off"` 时清空 `reasoning`，其余档位覆盖单次请求的 `options.reasoning`）。

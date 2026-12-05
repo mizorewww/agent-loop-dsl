@@ -132,7 +132,9 @@ harbor/         Harbor adapter for FrontierHarness Eval (see harbor/README.md)
 ```sh
 bun install
 bun run typecheck && bun test
-# .env: OLLAMA_API_KEY=...  OLLAMA_BASE_URL=https://ollama.com/v1
+# .env: OPENAI_API_KEY=...  OPENAI_BASE_URL=https://ollama.com/v1
+#   any OpenAI-compatible endpoint works; the experiments use Ollama Cloud (https://ollama.com/v1, the default).
+#   The older OLLAMA_API_KEY / OLLAMA_BASE_URL names are still read as fallbacks.
 bun --env-file=.env src/cli.ts --style pi --model deepseek-v4.1-flash:1017 \
   --instruction task.md --cwd ./repo --window 16384 --log runs/pi
 ```

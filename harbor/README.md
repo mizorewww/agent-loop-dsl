@@ -12,7 +12,7 @@ docker info                       # Docker / OrbStack must be running
 bun run build                     # or however dist/dslh-linux-{x64,arm64} get built
 ```
 
-`.env` at the repo root must define `OLLAMA_API_KEY` and `OLLAMA_BASE_URL` (e.g. `https://ollama.com/v1`).
+`.env` at the repo root must define `OPENAI_API_KEY` and `OPENAI_BASE_URL` (e.g. `https://ollama.com/v1`); the older `OLLAMA_API_KEY` / `OLLAMA_BASE_URL` names still work as fallbacks.
 `run.sh` sources it; the adapter passes both variables into the container through the exec env only.
 
 ## Run

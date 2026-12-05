@@ -31,8 +31,8 @@ STYLE=pi WINDOW=65536 harbor/run.sh smoke 'terminal-bench/regex-log'
 3. 在仓库根目录创建 `.env` 配置接口密钥。`harbor/run.sh` 与 `harbor/dslh_agent.py` 只会通过容器执行进程的环境变量传入密钥，绝不会把密钥写入作业配置文件或日志目录：
 
    ```ini title=".env"
-   OLLAMA_API_KEY=your-ollama-api-key
-   OLLAMA_BASE_URL=https://ollama.com/v1
+   OPENAI_API_KEY=your-api-key
+   OPENAI_BASE_URL=https://ollama.com/v1
    ```
 
 ## 用 `harbor/run.sh` 跑单题验证与网格评测

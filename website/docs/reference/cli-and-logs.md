@@ -30,7 +30,7 @@ dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|swe-agent-b
 | `--bounded <limit>` | 未启用 | 用 `bounded(r, { limit })` 包裹 `remember` 阶段。正数：`<= 1` 表示 `--window` 的比例，`> 1` 表示明确 token 数。 |
 | `--log <dir>` | 未启用 | 写出 `events.jsonl`、`summary.json` 与 `session/*.jsonl` 的日志目录。 |
 | `--cwd <dir>` | `process.cwd()` | `bash`、`read`、`edit`、`write` 四个工具执行时的工作目录。 |
-| `--base-url <URL>` | 环境变量或 `https://ollama.com/v1` | 裸模型 ID 或 `ollama/<id>` 使用的接口地址；未传时依次读取 `OLLAMA_BASE_URL`、`OPENAI_BASE_URL`，最后回退到 `https://ollama.com/v1`。 |
+| `--base-url <URL>` | 环境变量或 `https://ollama.com/v1` | 裸模型 ID 或 `ollama/<id>` 使用的接口地址；未传时依次读取 `OPENAI_BASE_URL`、`OLLAMA_BASE_URL`（旧名），最后回退到 `https://ollama.com/v1`。 |
 | `--timeout-ms <N>` | 无限制 | 单次 HTTP 模型请求的超时毫秒数。 |
 | `--record <file>` | 未启用 | 进程退出时将整次运行的 `IOLog` JSON 数组写入 `<file>`。 |
 | `--replay <file>` | 未启用 | 从 `<file>` 读取 `IOLog` JSON 数组，请求匹配期间执行确定性重放，分叉后自动转在线调用。 |
@@ -38,8 +38,8 @@ dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|swe-agent-b
 
 ## 环境变量与进程退出码
 
-- **接口鉴权**：裸 ID 与 `ollama/<id>` 模型优先读取 `OLLAMA_API_KEY`，未设置时回退读取 `OPENAI_API_KEY`；内置目录 `<provider>/<id>` 模型读取 `pi-ai` 约定的对应厂商环境变量（如 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`GEMINI_API_KEY`）。
-- **服务地址**：`OLLAMA_BASE_URL`（或回退 `OPENAI_BASE_URL`）用于指定默认 `--base-url`。
+- **接口鉴权**：裸 ID 与 `ollama/<id>` 模型优先读取 `OPENAI_API_KEY`，未设置时回退读取旧名 `OLLAMA_API_KEY`（适用于任何兼容 OpenAI 接口的服务）；内置目录 `<provider>/<id>` 模型读取 `pi-ai` 约定的对应厂商环境变量（如 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`GEMINI_API_KEY`）。
+- **服务地址**：`OPENAI_BASE_URL`（或回退旧名 `OLLAMA_BASE_URL`）用于指定默认 `--base-url`。
 
 | 退出码 | `summary.json` 中的 `exit` | 含义 |
 | :--- | :--- | :--- |

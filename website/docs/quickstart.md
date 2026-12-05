@@ -32,11 +32,11 @@ bun run build
 
 ## 配置 API 密钥
 
-默认情况下，不带厂商前缀的裸模型 ID（例如默认的 `glm-5.3-flash`）会连接 `https://ollama.com/v1`，并从环境变量 `OLLAMA_API_KEY`（未设置时回退到 `OPENAI_API_KEY`）读取密钥。在终端导出密钥，或将其写入项目根目录的 `.env` 文件：
+默认情况下，不带厂商前缀的裸模型 ID（例如默认的 `glm-5.3-flash`）会连接 `https://ollama.com/v1`（实验所用的 Ollama Cloud；任何兼容 OpenAI 接口的服务都可以），并从环境变量 `OPENAI_API_KEY` 读取密钥（旧名 `OLLAMA_API_KEY` 仍作为回退）。在终端导出密钥，或将其写入项目根目录的 `.env` 文件：
 
 ```bash
-export OLLAMA_API_KEY="your-ollama-api-key"
-export OLLAMA_BASE_URL="https://ollama.com/v1"
+export OPENAI_API_KEY="your-api-key"
+export OPENAI_BASE_URL="https://ollama.com/v1"
 ```
 
 如果要使用 `pi-ai` 内置目录中的其他模型，只需向 `--model` 传入 `provider/id` 并配置对应厂商的标准环境变量（例如设置 `ANTHROPIC_API_KEY` 并传入 `--model anthropic/claude-sonnet-4-5`，或设置 `OPENAI_API_KEY` 并传入 `--model openai/gpt-4.1`）。

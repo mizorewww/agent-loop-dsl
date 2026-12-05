@@ -31,8 +31,8 @@ STYLE=pi WINDOW=65536 harbor/run.sh smoke 'terminal-bench/regex-log'
 3. Create `.env` at the repository root with your endpoint credentials. `harbor/run.sh` and `harbor/dslh_agent.py` pass these variables only into the container process environment and never write them into job configs or logs:
 
    ```ini title=".env"
-   OLLAMA_API_KEY=your-ollama-api-key
-   OLLAMA_BASE_URL=https://ollama.com/v1
+   OPENAI_API_KEY=your-api-key
+   OPENAI_BASE_URL=https://ollama.com/v1
    ```
 
 ## Run Smoke Tests and Grids with `harbor/run.sh`

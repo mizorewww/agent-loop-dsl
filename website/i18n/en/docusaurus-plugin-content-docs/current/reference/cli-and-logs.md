@@ -30,7 +30,7 @@ dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|swe-agent-b
 | `--bounded <limit>` | unset | Wraps the program's `remember` phase in `bounded(r, { limit })`. Positive number: `<= 1` is a fraction of `--window`, `> 1` is tokens. |
 | `--log <dir>` | unset | Directory where `events.jsonl`, `summary.json`, and `session/*.jsonl` are written. |
 | `--cwd <dir>` | `process.cwd()` | Working directory for `bash`, `read`, `edit`, and `write`. |
-| `--base-url <URL>` | env or `https://ollama.com/v1` | Base URL for bare or `ollama/<id>` model specs. Falls back to `OLLAMA_BASE_URL`, then `OPENAI_BASE_URL`, then `https://ollama.com/v1`. |
+| `--base-url <URL>` | env or `https://ollama.com/v1` | Base URL for bare or `ollama/<id>` model specs. Falls back to `OPENAI_BASE_URL`, then the older `OLLAMA_BASE_URL`, then `https://ollama.com/v1`. |
 | `--timeout-ms <N>` | unset | Per-request HTTP timeout in milliseconds for model calls. |
 | `--record <file>` | unset | Writes the run's `IOLog` JSON array to `<file>` on exit. |
 | `--replay <file>` | unset | Reads an `IOLog` JSON array from `<file>` and replays matching prefix calls before going live. |
@@ -38,8 +38,8 @@ dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|swe-agent-b
 
 ## Environment Variables and Exit Codes
 
-- **Authentication**: Bare / `ollama/<id>` models read `OLLAMA_API_KEY`, falling back to `OPENAI_API_KEY`. Catalog `<provider>/<id>` models read that provider's standard API key environment variable in `pi-ai` (such as `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`).
-- **Endpoint**: `OLLAMA_BASE_URL` (or fallback `OPENAI_BASE_URL`) sets the default `--base-url`.
+- **Authentication**: Bare / `ollama/<id>` models read `OPENAI_API_KEY`, falling back to the older `OLLAMA_API_KEY` (any OpenAI-compatible endpoint). Catalog `<provider>/<id>` models read that provider's standard API key environment variable in `pi-ai` (such as `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`).
+- **Endpoint**: `OPENAI_BASE_URL` (or the older fallback `OLLAMA_BASE_URL`) sets the default `--base-url`.
 
 | Exit code | `summary.json` `exit` | Meaning |
 | :--- | :--- | :--- |

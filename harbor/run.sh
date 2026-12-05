@@ -13,7 +13,7 @@
 #   ATTEMPTS [1]  CONCURRENCY [2]  N_TASKS []  TASKS [] (space-separated globs, e.g. "*/regex-log *fix-git")
 #   FUEL []  TOOLS [] (direct|codemode-on|codemode-only; default: the style's)  BOUNDED [] (--bounded limit)  JOBS_DIR [<repo>/jobs]  DSLH_BINARY [] (override binary for all arches)
 #   EXTRA [] extra harbor flags, e.g. EXTRA="--allow-agent-host ollama.com"
-# OLLAMA_API_KEY / OLLAMA_BASE_URL come from <repo>/.env (never printed).
+# OPENAI_API_KEY / OPENAI_BASE_URL (or the older OLLAMA_* names) come from <repo>/.env (never printed).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

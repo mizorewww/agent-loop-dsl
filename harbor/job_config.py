@@ -2,7 +2,7 @@
 
 One job with N agents shares a single concurrency pool, so slow styles don't leave slots idle
 the way sequential per-style jobs (run.sh grid) do. Secrets are not written: the adapter reads
-OLLAMA_API_KEY / OLLAMA_BASE_URL from the env of the `harbor run` process.
+OPENAI_API_KEY / OPENAI_BASE_URL (or the older OLLAMA_* names) from the env of the `harbor run` process.
 
     uv run --no-project harbor/job_config.py --job-name pilot-w64k --windows 65536 \
         --tasks 'terminal-bench/fix-git' --concurrency 4 > /tmp/job.json

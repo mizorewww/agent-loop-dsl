@@ -32,11 +32,11 @@ bun run build
 
 ## Configure Your API Key
 
-By default, bare model IDs (such as the default `glm-5.3-flash`) connect to `https://ollama.com/v1` and authenticate with `OLLAMA_API_KEY` (falling back to `OPENAI_API_KEY`). Export your key in the shell, or store it in a local `.env` file:
+By default, bare model IDs (such as the default `glm-5.3-flash`) connect to `https://ollama.com/v1` (Ollama Cloud, used in the experiments; any OpenAI-compatible endpoint works) and authenticate with `OPENAI_API_KEY` (the older `OLLAMA_API_KEY` is still read as a fallback). Export your key in the shell, or store it in a local `.env` file:
 
 ```bash
-export OLLAMA_API_KEY="your-ollama-api-key"
-export OLLAMA_BASE_URL="https://ollama.com/v1"
+export OPENAI_API_KEY="your-api-key"
+export OPENAI_BASE_URL="https://ollama.com/v1"
 ```
 
 To use a provider from `pi-ai`'s built-in catalog instead, pass `provider/id` to `--model` and set that provider's standard environment variable (for example, `ANTHROPIC_API_KEY` with `--model anthropic/claude-sonnet-4-5`, or `OPENAI_API_KEY` with `--model openai/gpt-4.1`).

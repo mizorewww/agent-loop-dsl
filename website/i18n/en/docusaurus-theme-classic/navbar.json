@@ -1,0 +1,30 @@
+{
+  "title": {
+    "message": "agent-loop-dsl",
+    "description": "The title in the navbar"
+  },
+  "logo.alt": {
+    "message": "agent-loop-dsl logo",
+    "description": "The alt text of navbar logo"
+  },
+  "item.label.文档": {
+    "message": "Docs",
+    "description": "Navbar item with label 文档"
+  },
+  "item.label.内置风格": {
+    "message": "Styles",
+    "description": "Navbar item with label 内置风格"
+  },
+  "item.label.改写循环": {
+    "message": "Changing the loop",
+    "description": "Navbar item with label 改写循环"
+  },
+  "item.label.理论边界": {
+    "message": "Theory",
+    "description": "Navbar item with label 理论边界"
+  },
+  "item.label.GitHub": {
+    "message": "GitHub",
+    "description": "Navbar item with label GitHub"
+  }
+}

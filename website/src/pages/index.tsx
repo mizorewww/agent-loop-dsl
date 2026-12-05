@@ -1,5 +1,6 @@
 import type {ReactNode} from 'react';
 import Link from '@docusaurus/Link';
+import Translate, {translate} from '@docusaurus/Translate';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import Layout from '@theme/Layout';
 import Heading from '@theme/Heading';
@@ -7,33 +8,68 @@ import Heading from '@theme/Heading';
 import styles from './index.module.css';
 
 interface CardItem {
-  title: string;
-  description: string;
+  title: ReactNode;
+  description: ReactNode;
   to: string;
-  cta: string;
+  cta: ReactNode;
 }
 
 const CARDS: CardItem[] = [
   {
-    title: '简介',
-    description:
-      '为什么需要把 agent loop 与 context compaction 统一到同一个程序空间：剥离 prompt 与工具干扰，在相同基座上做控制变量对比、组合与搜索。',
-    to: '/docs/intro',
-    cta: '阅读简介 →',
+    title: (
+      <Translate id="homepage.card.concepts.title">
+        核心概念与循环结构
+      </Translate>
+    ),
+    description: (
+      <Translate id="homepage.card.concepts.desc">
+        了解 IO 能力边界、五个循环角色（view、think、act、stop、remember），以及为什么同一个 Rewrite 函数放在不同位置会产生投影或改写两种效果。
+      </Translate>
+    ),
+    to: '/docs/concepts',
+    cta: <Translate id="homepage.card.concepts.cta">阅读核心概念</Translate>,
   },
   {
-    title: '设计逻辑与取舍',
-    description:
-      '为什么放弃 JSON-AST 与 5-slot 配置而采用完整 TypeScript；如何用 IO capability + fuel 替代静态终止证明，并通过确定性重放做反事实评估。',
-    to: '/docs/design',
-    cta: '查看设计决策 →',
+    title: (
+      <Translate id="homepage.card.styles.title">
+        内置风格与压缩算子
+      </Translate>
+    ),
+    description: (
+      <Translate id="homepage.card.styles.desc">
+        查看 pi、Codex、Claude Code、Gemini CLI、SWE-agent、plan-execute 以及两种代码模式变体如何在同一套模型与工具底座上管理上下文。
+      </Translate>
+    ),
+    to: '/docs/styles',
+    cta: <Translate id="homepage.card.styles.cta">查看内置风格</Translate>,
   },
   {
-    title: '编写自己的 Style',
-    description:
-      '使用 defineCompaction 与 compaction 词表（splitByTokens、mask、summarize、askInContext 等）编写新策略，或通过 --program 直接运行自定义程序。',
-    to: '/docs/writing-styles',
-    cta: '开始编写 Style →',
+    title: (
+      <Translate id="homepage.card.custom.title">
+        四个层次改写循环
+      </Translate>
+    ),
+    description: (
+      <Translate id="homepage.card.custom.desc">
+        从调整单行参数、替换单个角色、引入跨轮次验证状态，一直到直接编写调度子智能体的完整 TypeScript 程序。
+      </Translate>
+    ),
+    to: '/docs/changing-the-loop',
+    cta: <Translate id="homepage.card.custom.cta">查看代码示例</Translate>,
+  },
+  {
+    title: (
+      <Translate id="homepage.card.theory.title">
+        理论边界与压缩契约
+      </Translate>
+    ),
+    description: (
+      <Translate id="homepage.card.theory.desc">
+        说明为什么静态终止判定不可行、如何用宿主侧守卫与可受控性代替死板步数上限，以及如何通过 bounded 组合子保证压缩后的窗口上界。
+      </Translate>
+    ),
+    to: '/docs/theory',
+    cta: <Translate id="homepage.card.theory.cta">阅读理论边界</Translate>,
   },
 ];
 
@@ -42,7 +78,10 @@ export default function Home(): ReactNode {
   return (
     <Layout
       title={siteConfig.title}
-      description="TypeScript DSL for composable agent loops and context compaction built on pi-sdk">
+      description={translate({
+        id: 'homepage.meta.description',
+        message: '基于 pi-sdk 的小型 TypeScript 库，用可组合程序表达编程智能体循环与上下文压缩',
+      })}>
       <header className={styles.heroBanner}>
         <div className="container">
           <div className={styles.heroInner}>
@@ -50,9 +89,9 @@ export default function Home(): ReactNode {
               {siteConfig.title}
             </Heading>
             <p className={styles.heroSubtitle}>
-              基于 <code>pi-sdk</code> 的小型 TypeScript DSL，将 coding agent 的控制流与上下文压缩（context compaction）统一表达为可组合程序。同一套原语可表达{' '}
-              <code>pi</code>、<code>codex</code>、<code>claude-code</code>、<code>swe-agent</code>、<code>gemini-cli</code>、<code>openhands</code> 与{' '}
-              <code>plan-execute</code>。
+              <Translate id="homepage.hero.subtitle">
+                agent-loop-dsl 是一个建立在 pi-sdk 之上的小型 TypeScript 库。它固定底层的模型调用、系统提示词与四个基础编程工具，让你在统一底座上用普通函数表达、对比和改写智能体的主循环与上下文压缩策略。
+              </Translate>
             </p>
             <pre className={styles.codePreview}>
               <code>{`// src/styles/codex.ts
@@ -63,10 +102,10 @@ export default agent({ view: maskObservations({ keepLast: 5 }) });`}</code>
             </pre>
             <div className={styles.buttons}>
               <Link className="button button--primary button--md" to="/docs/intro">
-                阅读文档
+                <Translate id="homepage.hero.primaryButton">开始阅读</Translate>
               </Link>
-              <Link className="button button--secondary button--md" to="/docs/design">
-                设计逻辑与取舍
+              <Link className="button button--secondary button--md" to="/docs/changing-the-loop">
+                <Translate id="homepage.hero.secondaryButton">四个层次改写循环</Translate>
               </Link>
             </div>
           </div>

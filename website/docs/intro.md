@@ -1,52 +1,72 @@
 ---
 id: intro
-title: 简介
+title: 项目简介
 sidebar_position: 1
 ---
 
-# 简介
+大语言模型（LLM）本身只是一个文本续写函数：你输入一段对话记录，它返回下一条回复。为了让模型独立完成修补软件缺陷这类多步任务，外围程序会在回复里识别“工具调用”（tool call，即模型按约定格式请求运行终端命令或读写文件），替模型执行该操作，再把执行结果追加回对话记录并再次调用模型。这个“调用模型、执行工具、追加结果、判断是否结束”的往复过程就是编程智能体的主循环（agent loop）。`agent-loop-dsl` 是一个建立在 [`pi-sdk`](https://github.com/earendil-works/pi) 之上的小型 TypeScript 库，用来把这类循环写成普通、可组合的函数。
 
-`agent-loop-dsl` 是一个构建在 [`pi-sdk`](https://github.com/earendil-works/pi) 之上的小型 TypeScript DSL：它将 coding agent 的主循环（agent loop）表达为由五个显式角色（`view → think → act → stop → remember`）组成的可组合程序，并将上下文压缩（context compaction）提升为循环内部的一等公民（`Rewrite`）。在同一套不到 500 行核心代码的原语之上，单个二进制 `dslh` 可以表达并运行 `pi`、`codex`、`claude-code`、`swe-agent`、`gemini-cli`、`openhands` 与 `plan-execute` 七种主流 loop / compaction 风格，并记录每一次模型调用、工具执行、文件读取与压缩事件。
+一旦任务拉长，主循环就会撞上模型记忆容量的硬上限。每次调用模型时，程序都必须把开头的任务说明、历次模型回复和所有工具输出一并放进请求，而模型单次调用能接收的最大长度称为“上下文窗口”（context window，通常以词元 token 计，在英文代码与终端输出里大约三到四个字符折算一个 token）。在真实代码库里搜索文件、运行测试往往会产生数万行终端日志，几十轮交互之后，累积历史就会塞满整个窗口。为了继续工作，外围程序必须缩写、遮盖或裁掉一部分旧消息，这一步叫做“上下文压缩”（context compaction）。
 
-## 为什么需要统一的程序空间
+## 现有榜单为什么难以归因
 
-现有的 coding agent 评测榜单（例如 [FrontierHarness](https://frontierharness.org) 或 SWE-bench 榜单）通常把**完整产品**作为黑盒整体进行比较：当 Codex、Claude Code、SWE-agent 或 OpenHands 在同一基准上拉开差距时，观测到的分数同时混杂了四类完全不同的变量：
+今天常见的编程智能体榜单（例如 SWE-bench 或 [FrontierHarness Eval](https://frontierharness.org)）比较的都是完整产品，业内常把模型之外的整套外围软件统称为“脚手架”（harness）。当 Claude Code、Codex、SWE-agent 或 Gemini CLI 在同一批题目上跑出不同分数时，背后其实有四件事同时发生了变化。各家产品的系统提示词（system prompt，即预先写给模型的行为说明）不同，暴露给模型的工具参数和输出截断规则不同，外层循环何时规划或何时停止不同，窗口快满时的压缩办法也不同。四个变量绑在一起评测，研究者很难判断某个分数差异究竟来自提示词技巧，还是来自某一种上下文压缩算法。
 
-1. **System prompt 与指令工程**（如代码规范、仓库上下文注入、AGENTS.md / CLAUDE.md）；
-2. **工具集与执行语义**（如 `bash` / `edit` / `read` 参数格式、输出截断规则、并行或串行执行）；
-3. **外层控制流（Loop）**（如先规划后执行、连续报错后的反思提示、停止条件）；
-4. **上下文管理策略（Compaction）**（如何时触发压缩、观测遮罩 vs. LLM 摘要、in-context vs. out-of-band 摘要、切分边界与原文保留策略）。
+`agent-loop-dsl` 的做法是把底层不变的部分固定下来，只把“循环控制流”和“上下文压缩”留作可替换的 TypeScript 代码。所有风格共用同一套来自 `pi-sdk` 的模型客户端、同一段默认系统提示词，以及完全相同的四个基础工具（执行命令的 `bash`、读文件的 `read`、改文件的 `edit`、写文件的 `write`）。在这个统一底座之上，不同产品的控制流和压缩策略各自缩减为几行配置代码。研究者可以在固定模型与工具的前提下单独切换风格或窗口大小，直接测量某一种循环结构或压缩算子带来的影响。
 
-把不同系统的 loop 与 compaction 还原到**同一个可执行 DSL** 中，并固定底层的模型、system prompt 与工具集（均由 `pi-sdk` 统一提供），使得四件事成为可能：
+## 两种风格的代码对照
 
-- **受控对照实验（Controlled Comparison）**：在完全相同的模型、工具与提示词基座上，单独切换 `style` 与上下文窗口（如 64K 压力窗口对比 1M 对照窗口），隔离测量各家 compaction 与角色设计的真实贡献。
-- **跨风格正交组合（Composition）**：由于观测遮罩（`view` 中的投影）、历史摘要（`remember` 中的破坏性重写）、前置规划（`init`）与错误反思（`remember`）具有统一的类型签名 `Rewrite`，不同产品的局部机制可以直接拼装为新策略（如 `plan-execute`）。
-- **确定性重放与反事实分析（Replay & Counterfactual Evaluation）**：所有外部副作用均经过 `IO` 能力边界录制，可在不重跑容器环境的前提下重放前缀轨迹或定位单次压缩事件的退化（参见 PAIR, arXiv:2609.36526；TRACE, arXiv:2608.06503）。
-- **面向程序空间的搜索与自我演化（Search & Self-Modification）**：候选策略只是一个导出了 `Program` 的 `.ts` 文件，评测器、计费统计与 `fuel` 终止界全部位于程序不可触及的宿主层，为后续自动搜索与受控自改写（RQ3 / RQ4）提供安全底座。
+下面两段真实代码分别取自仓库中的 `src/styles/swe-agent.ts` 与 `src/styles/codex.ts`。两段代码都调用 `agent(...)` 构造一个完整智能体程序，共享完全相同的模型请求方式和四个工具，区别只在于如何处理增长的对话历史。`swe-agent` 在每一轮发给模型的临时视图（`view`）里遮盖旧的工具输出，只保留最近五次结果，同时保留完整底稿不动。`codex` 则在每轮结束后的记忆整理阶段（`remember`）检查历史长度，一旦超过窗口的 90%，就让模型写一份交接摘要并替换掉旧对话。
 
-## 仓库结构速览
+```ts
+// src/styles/swe-agent.ts
+import { agent } from "../agent";
+import { maskObservations } from "../steps/compaction/mask-observations";
 
-```text
-src/core/       核心类型（World, IO, Ctx, Rewrite, Program, Event）与运行时守卫（fuel、record/replay、tally）
-src/loop.ts     5 角色主循环（含 context overflow 自动转压缩分支）
-src/agent.ts    agent(spec)：默认 coding agent 配置、角色数组串联、每轮运行闭包状态
-src/steps/      原子步骤库：init/ view/ think/ act/ stop/ remember/ 以及 compaction/（每文件一个步骤）
-src/styles/     7 种内置风格（pi, codex, claude-code, swe-agent, gemini-cli, openhands, plan-execute），各为单配置导出
-src/lib/        消息辅助函数（stampAfter, handoffMessage）与 compaction 词表（defineCompaction, splitByTokens 等）
-src/pi.ts       pi-sdk 适配层：模型解析（含 Ollama 推理映射）、重试、工具调用、readFile
-src/cli.ts      dslh 命令行入口：参数解析、事件流落盘、SessionManager 会话记录
-test/           基于脚本化 fake World 的离线确定性测试套件
-harbor/         面向 FrontierHarness Eval v1.1 的 Harbor 容器评测适配器
+export default agent({ view: maskObservations({ keepLast: 5 }) });
 ```
 
-## 阅读导航
+```ts
+// src/styles/codex.ts
+import { agent } from "../agent";
+import { codexCompact } from "../steps/compaction/codex";
 
-| 文档 | 内容概要 |
-| :--- | :--- |
-| [核心概念](./concepts.md) | `World` / `IO`、`Ctx`、五角色数据流、`Rewrite` 与 `Program`，附单轮执行与架构分层图 |
-| [设计逻辑与取舍](./design.md) | 为什么放弃受限 AST 与 5-slot 配置、capability 安全与 `fuel`、确定性重放、`Rewrite` 位置语义与 `pi-sdk` 边界 |
-| [Compaction Styles](./compaction-styles.md) | 7 种内置风格的原版源码机制、DSL 实现代码与已知偏差说明 |
-| [编写自己的 Style / Compaction](./writing-styles.md) | `defineCompaction` 教程、compaction 辅助词表详解与 `--program` 动态加载 |
-| [运行与实验](./experiments.md) | `dslh` CLI 参数、日志格式、Harbor 适配器以及 FrontierHarness Eval v1.1 实验设计（RQ1–RQ4） |
-| [相关工作](./related-work.md) | 上下文压缩、自改写智能体与类型化 Agent DSL 文献脉络及本项目定位 |
-| [开发过程](./development.md) | 独立模型三轮代码与可读性审阅闭环，以及基于 `fakeIO` 的离线测试策略 |
+export default agent({ remember: codexCompact({ threshold: 0.9 }) });
+```
+
+这两段代码返回的值具有完全相同的函数类型 `Program`，因此命令行运行器、测试套件和容器评测器可以用同一种方式加载它们。因为压缩步骤本身只是接收消息数组并返回新消息数组的普通函数，你还可以把 `swe-agent` 的视图遮盖与 `pi` 或 `codex` 的历史摘要拼在同一个智能体里。更复杂的控制流（例如先写计划、连续报错后插入反思提示，或者派生子智能体分步执行）也都在同一套函数接口中编写，无需修改底层运行器。所有与外部世界的交互都经过统一的守卫层记录，方便离线重放和统计成本。
+
+## 快速上手与目录结构
+
+仓库使用 [Bun](https://bun.sh) 作为 TypeScript 运行时与包管理器，自带的单文件命令行入口叫做 `dslh`。安装依赖后，你可以先在离线假环境上跑完单元测试，无需配置任何模型密钥即可验证循环、压缩与重放逻辑。若要在真实代码目录上运行一次任务，只需在 `.env` 文件里填好兼容 OpenAI 接口的服务地址（`OLLAMA_BASE_URL`）与密钥（`OLLAMA_API_KEY`），再传入任务描述文件、目标工作目录、风格名称和用于触发压缩的窗口大小。每次运行都会把模型调用、工具耗时和压缩前后的词元数写入日志目录。
+
+```bash
+bun install
+bun run typecheck && bun test
+
+# 在 ./repo 目录上用 pi 风格执行 task.md，将压缩参考窗口设为 65536 token
+bun --env-file=.env src/cli.ts \
+  --style pi \
+  --model deepseek-v4.1-flash:1017 \
+  --instruction task.md \
+  --cwd ./repo \
+  --window 65536 \
+  --log runs/demo
+```
+
+整个仓库的代码按职责拆成几个很小的目录，阅读源码时可以顺着数据流从内向外看。建议从 `src/core/types.ts` 和 `src/loop.ts` 开始读起，这两处定义了全部数据结构与主循环骨架。核心类型和循环逻辑加起来不到两百行，具体产品的压缩细节则各自独立存放在单个文件里，互不耦合。
+
+```text
+src/core/       核心类型（World, IO, Ctx, Rewrite, Program）与守卫层（guard, tally）
+src/loop.ts     五个角色组成的主循环与上下文溢出恢复分支
+src/agent.ts    agent(spec) 构造器：编码智能体默认项、步骤串联与每轮闭包状态
+src/steps/      可复用的单个步骤：init/ view/ think/ act/ stop/ remember/ compaction/ tools/
+src/styles/     八种内置风格（pi, codex, claude-code, gemini-cli, swe-agent, plan-execute 及两种 codemode 变体）
+src/lib/        消息辅助函数与编写压缩算子所需的公共词表
+src/pi.ts       pi-sdk 适配层：模型解析、自动重试、四个编码工具与文件读取
+src/cli.ts      dslh 命令行工具：参数解析、事件日志与会话落盘
+test/           基于脚本化假环境（fakeIO）的离线测试套件
+harbor/         在本地 Docker 中运行 FrontierHarness Eval v1.1 的适配器
+```
+
+如果你是第一次接触智能体代码，建议先读[核心概念与循环结构](./concepts.md)，弄清能力边界、五个循环角色以及 `view` 与 `remember` 的区别。想了解各家产品的上下文管理细节，可以直接阅读[内置风格与压缩算子](./styles.md)与[代码模式](./codemode.md)。准备自己动手修改控制流或编写新程序时，可以对照[四个层次改写循环](./changing-the-loop.md)中的可运行示例逐步尝试。若你关心静态分析、终止性边界与压缩契约的形式化范围，或者准备复现实验，请分别参阅[理论边界](./theory.md)、[运行、日志与评测实验](./running-and-experiments.md)与[相关工作](./related-work.md)。

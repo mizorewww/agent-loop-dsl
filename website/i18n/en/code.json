@@ -1,0 +1,50 @@
+{
+  "homepage.meta.description": {
+    "message": "A small TypeScript library on pi-sdk for expressing coding-agent loops and context compaction as composable programs"
+  },
+  "homepage.hero.subtitle": {
+    "message": "agent-loop-dsl is a small TypeScript library built on pi-sdk. It holds the model client, system prompt, and four coding tools constant so you can express, compare, and modify agent loops and context compaction strategies as ordinary functions."
+  },
+  "homepage.hero.primaryButton": {
+    "message": "Read the docs"
+  },
+  "homepage.hero.secondaryButton": {
+    "message": "Changing the loop"
+  },
+  "homepage.card.concepts.title": {
+    "message": "Core concepts and the loop"
+  },
+  "homepage.card.concepts.desc": {
+    "message": "Learn how the IO capability boundary works, how the five loop roles (view, think, act, stop, remember) pass data, and why placing a Rewrite in view versus remember changes whether history is projected or overwritten."
+  },
+  "homepage.card.concepts.cta": {
+    "message": "Read core concepts"
+  },
+  "homepage.card.styles.title": {
+    "message": "Built-in styles and compaction"
+  },
+  "homepage.card.styles.desc": {
+    "message": "See how pi, Codex, Claude Code, Gemini CLI, SWE-agent, plan-execute, and two code-mode variants manage context on top of the same model and tool substrate."
+  },
+  "homepage.card.styles.cta": {
+    "message": "Inspect built-in styles"
+  },
+  "homepage.card.custom.title": {
+    "message": "Changing the loop in four levels"
+  },
+  "homepage.card.custom.desc": {
+    "message": "Move step by step from tuning parameters and swapping one role to keeping verification state across turns and writing a standalone program that delegates to sub-agents."
+  },
+  "homepage.card.custom.cta": {
+    "message": "See runnable examples"
+  },
+  "homepage.card.theory.title": {
+    "message": "Theory and compaction contracts"
+  },
+  "homepage.card.theory.desc": {
+    "message": "Understand why static termination is undecidable for oracle-driven loops, how host-side guardedness provides controllability, and how the bounded combinator enforces a post-compaction size cap."
+  },
+  "homepage.card.theory.cta": {
+    "message": "Read the theory page"
+  }
+}

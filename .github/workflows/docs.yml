@@ -35,7 +35,10 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build website
+      - name: Typecheck website
+        run: bun run typecheck
+
+      - name: Build website (zh-Hans and en)
         run: bun run build
 
       - name: Upload Pages artifact

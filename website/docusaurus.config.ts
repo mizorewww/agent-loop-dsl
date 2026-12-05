@@ -4,7 +4,7 @@ import type * as Preset from '@docusaurus/preset-classic';
 
 const config: Config = {
   title: 'agent-loop-dsl',
-  tagline: '将 agent loop 与 context compaction 表达为可组合的 TypeScript 程序',
+  tagline: '用小型 TypeScript 程序表达编程智能体循环与上下文压缩',
   favicon: 'img/logo.svg',
 
   future: {
@@ -18,6 +18,7 @@ const config: Config = {
   projectName: 'agent-loop-dsl',
 
   onBrokenLinks: 'throw',
+  onBrokenAnchors: 'throw',
 
   markdown: {
     mermaid: true,
@@ -30,7 +31,17 @@ const config: Config = {
 
   i18n: {
     defaultLocale: 'zh-Hans',
-    locales: ['zh-Hans'],
+    locales: ['zh-Hans', 'en'],
+    localeConfigs: {
+      'zh-Hans': {
+        label: '简体中文',
+        htmlLang: 'zh-Hans',
+      },
+      en: {
+        label: 'English',
+        htmlLang: 'en-US',
+      },
+    },
   },
 
   presets: [
@@ -67,14 +78,23 @@ const config: Config = {
           label: '文档',
         },
         {
-          to: '/docs/design',
-          label: '设计逻辑',
+          to: '/docs/styles',
+          label: '内置风格',
           position: 'left',
         },
         {
-          to: '/docs/compaction-styles',
-          label: 'Compaction Styles',
+          to: '/docs/changing-the-loop',
+          label: '改写循环',
           position: 'left',
+        },
+        {
+          to: '/docs/theory',
+          label: '理论边界',
+          position: 'left',
+        },
+        {
+          type: 'localeDropdown',
+          position: 'right',
         },
         {
           href: 'https://github.com/mizorewww/agent-loop-dsl',
@@ -87,36 +107,36 @@ const config: Config = {
       style: 'dark',
       links: [
         {
-          title: '核心文档',
+          title: '入门与概念',
           items: [
-            {label: '简介', to: '/docs/intro'},
-            {label: '核心概念', to: '/docs/concepts'},
-            {label: '设计逻辑与取舍', to: '/docs/design'},
+            {label: '项目简介', to: '/docs/intro'},
+            {label: '核心概念与循环结构', to: '/docs/concepts'},
           ],
         },
         {
-          title: '实现与实验',
+          title: '风格与工具',
           items: [
-            {label: 'Compaction Styles', to: '/docs/compaction-styles'},
-            {label: '编写自己的 Style', to: '/docs/writing-styles'},
-            {label: '运行与实验', to: '/docs/experiments'},
+            {label: '内置风格与压缩算子', to: '/docs/styles'},
+            {label: '代码模式', to: '/docs/codemode'},
+            {label: '四个层次改写循环', to: '/docs/changing-the-loop'},
           ],
         },
         {
-          title: '背景与工程',
+          title: '理论与实验',
           items: [
+            {label: '理论边界', to: '/docs/theory'},
+            {label: '运行、日志与评测实验', to: '/docs/running-and-experiments'},
             {label: '相关工作', to: '/docs/related-work'},
-            {label: '开发过程', to: '/docs/development'},
             {label: 'GitHub 仓库', href: 'https://github.com/mizorewww/agent-loop-dsl'},
           ],
         },
       ],
-      copyright: `agent-loop-dsl · Built with Docusaurus.`,
+      copyright: 'agent-loop-dsl documentation',
     },
     prism: {
       theme: prismThemes.github,
       darkTheme: prismThemes.dracula,
-      additionalLanguages: ['bash', 'json', 'python', 'rust', 'yaml'],
+      additionalLanguages: ['bash', 'json', 'python', 'typescript', 'yaml'],
     },
   } satisfies Preset.ThemeConfig,
 };

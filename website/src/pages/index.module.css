@@ -15,8 +15,8 @@
 }
 
 .heroSubtitle {
-  font-size: 1.15rem;
-  line-height: 1.7;
+  font-size: 1.12rem;
+  line-height: 1.75;
   color: var(--ifm-color-emphasis-800);
   margin-bottom: 1.5rem;
 }
@@ -45,11 +45,11 @@
 
 .cardGrid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1.25rem;
 }
 
-@media screen and (max-width: 900px) {
+@media screen and (max-width: 768px) {
   .cardGrid {
     grid-template-columns: 1fr;
   }
@@ -80,7 +80,7 @@
 
 .cardBody {
   font-size: 0.95rem;
-  line-height: 1.65;
+  line-height: 1.68;
   color: var(--ifm-color-emphasis-700);
   margin-bottom: 1rem;
 }

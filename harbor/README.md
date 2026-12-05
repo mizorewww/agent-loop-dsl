@@ -60,4 +60,4 @@ to `/usr/local/bin/dslh`. It then runs `dslh --style … --instruction /tmp/dslh
   just under regex-log's 900 s verifier timeout; in the oracle run it took 50 s. On a slow link, add
   `EXTRA="--verifier-timeout-multiplier 3"`.
 - Verified on 2026-12-05 with harbor 0.28.0 on terminal-bench/regex-log. Oracle: reward 1.0. Stub: ran, reward 0. dslh `--style pi`
-  with glm-5.3-flash: reward 1.0, agent time 4 min, 11 LLM calls.
+  (after the role-dataflow refactor) with `MODEL=deepseek-v4.1-flash:1017`: reward 1.0, 3 min 24 s total, 18 LLM calls.

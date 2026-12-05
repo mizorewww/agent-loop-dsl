@@ -3,17 +3,22 @@
  * a projection (`view`) or destructive (`remember`). The helpers below are what the compaction steps are written in.
  */
 import {
-  convertToLlm, findCutPoint, serializeConversation, type CutPointResult, type SessionEntry,
+  convertToLlm, estimateTokens, findCutPoint, serializeConversation, type CutPointResult, type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
-import { contentText, createAssistantMessageEventStream, getSystemMessageText, type AssistantMessage } from "@earendil-works/pi-ai";
+import {
+  contentText, createAssistantMessageEventStream, getSystemMessageText, isContextOverflow, type AssistantMessage,
+} from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { OutOfFuel } from "../core/run";
 import type { AgentMessage, Ctx, Messages, Rewrite } from "../core/types";
-import { user } from "./msg";
+import { stampAfter, user } from "./msg";
 
 /** Context size in tokens: pi's estimate, anchored on the provider-reported usage of the latest valid reply. */
 export const tokens = (msgs: Messages): number => estimateContextTokens(convertToLlm(msgs)).tokens;
+
+/** Size of messages on their own (pi's per-message estimate; never anchored on a reply's whole-request usage). */
+export const estimate = (msgs: Messages): number => msgs.reduce((n, m) => n + estimateTokens(m), 0);
 
 /** Trigger: the messages take more than `fraction` of the context window. */
 export const overWindow = (fraction: number) => (msgs: Messages, ctx: Ctx) => tokens(msgs) > fraction * ctx.window;
@@ -56,22 +61,24 @@ export function splitByTokens(msgs: Messages, keepRecentTokens: number): [Messag
 export function keepLastTokens(msgs: Messages, budget: number): Messages {
   const kept: Messages = [];
   for (const m of msgs.toReversed()) {
-    budget -= tokens([m]);
+    budget -= estimateTokens(m);
     if (budget < 0) break;
     kept.unshift(m);
   }
   return kept;
 }
 
-/** Same message with its content replaced (projection helper). */
-export const mask = <M extends AgentMessage>(m: M, text: string): M => ({ ...m, content: [{ type: "text", text }] });
+/** Same message with its content replaced. It is restamped after `msgs`, so a later reply's usage (which measured
+ *  the unmasked prefix) no longer anchors the token estimate. */
+export const mask = <M extends AgentMessage>(m: M, text: string, msgs: Messages): M =>
+  ({ ...m, content: [{ type: "text", text }], timestamp: stampAfter(msgs) });
 
 /** Inner text of the last complete `<tag>…</tag>` block, if any. */
 export function extractXmlTag(text: string, tag: string): string | undefined {
   return [...text.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "g"))].at(-1)?.[1]?.trim();
 }
 
-function answerText(reply: AssistantMessage, what: string): string {
+export function answerText(reply: AssistantMessage, what: string): string {
   if (reply.stopReason === "error" || reply.stopReason === "aborted") throw new Error(`${what} failed: ${reply.errorMessage ?? reply.stopReason}`);
   if (reply.stopReason === "length") throw new Error(`${what} hit the output token limit`);
   return contentText(reply.content).trim();
@@ -86,17 +93,21 @@ export async function summarize(msgs: Messages, instructions: string, ctx: Ctx):
   return answerText(reply, "summary");
 }
 
+/** The request `askInContext` sends: the conversation plus the prompt, tools declared (the history has tool calls
+ *  and the prompt cache should hit) but switched off. */
+export const inContextRequest = (msgs: Messages, prompt: string, ctx: Ctx, system = ctx.system) =>
+  ({ system, messages: [...msgs, user(prompt, msgs)], tools: true, options: { toolChoice: "none" as const } });
+
 /**
- * In context: the prompt is appended to the conversation itself, with the agent's system prompt and tool list so the
- * provider's prompt cache still hits, but tool calls are switched off (`toolChoice: "none"`). Falls back to
- * `summarize` if the model answers with tool calls anyway.
+ * In context: the prompt is appended to the conversation itself (see `inContextRequest`). Falls back to the out-of-band
+ * `summarize` (tool outputs truncated, no tools) when the context has overflowed (`ctx.overflow`, or this request
+ * overflows) or when the model answers with tool calls only.
  */
 export async function askInContext(msgs: Messages, prompt: string, ctx: Ctx, o: { system?: string } = {}): Promise<string> {
-  const reply = await ctx.io.llm({
-    system: o.system ?? ctx.system, messages: [...msgs, user(prompt, msgs)], tools: true, options: { toolChoice: "none" },
-  }, ctx.signal);
-  const text = answerText(reply, "summary");
-  return text || summarize(msgs, prompt, ctx);
+  if (ctx.overflow) return summarize(msgs, prompt, ctx);
+  const reply = await ctx.io.llm(inContextRequest(msgs, prompt, ctx, o.system), ctx.signal);
+  if (isContextOverflow(reply, ctx.io.model.contextWindow)) return summarize(msgs, prompt, ctx);
+  return answerText(reply, "summary") || summarize(msgs, prompt, ctx);
 }
 
 /** A pi `StreamFn` that sends pi's own summarization requests (e.g. `compact()`) through io.llm, so they burn fuel,

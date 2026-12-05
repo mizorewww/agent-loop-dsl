@@ -3,6 +3,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import { guard, type IOLog } from "../src/core/run";
 import type { AgentMessage, AssistantMessage, Event, LLMRequest, Program, ToolCall, ToolResultMessage, World } from "../src/core/types";
 import { user } from "../src/lib/msg";
+import { tokens } from "../src/lib/compaction";
 
 export const assistant = (content: AssistantMessage["content"], extra: Partial<AssistantMessage> = {}): AssistantMessage => ({
   role: "assistant", content, api: "fake", provider: "fake", model: "fake",
@@ -32,22 +33,34 @@ export interface FakeOptions {
   override?: (k: number) => AssistantMessage | undefined;
   tools?: World["tools"];
   toolDelayMs?: number;
+  /** Answer any request first (return undefined to fall through). */
+  respond?: (req: LLMRequest) => AssistantMessage | undefined;
+  /** Report provider usage like a real model (usage.totalTokens = request estimate + output). */
+  usage?: boolean;
 }
 
 export function fakeWorld(o: FakeOptions = {}): Fake {
   const turns = o.turns ?? 6;
+  function answer(req: LLMRequest): AssistantMessage {
+    const forced = o.respond?.(req);
+    if (forced) return forced;
+    if (isSummaryRequest(req)) return assistant([{ type: "text", text: "<summary>SUMMARY of work so far</summary>" }]);
+    const k = w.agentTurns++;
+    const overridden = o.override?.(k);
+    if (overridden) return overridden;
+    return k < turns
+      ? assistant([{ type: "text", text: `step ${k}` }, call(`c${k}`, k % 2 ? "read" : "bash", k % 2 ? { path: `f${k}.py` } : { command: `run ${k}` })])
+      : assistant([{ type: "text", text: "All done." }]);
+  }
   const w: Fake = {
     requests: [], toolCalls: [], agentTurns: 0, model: MODEL,
     tools: o.tools ?? [{ name: "bash" }, { name: "read" }, { name: "edit" }, { name: "write" }],
     async llm(req) {
       w.requests.push(req);
-      if (isSummaryRequest(req)) return assistant([{ type: "text", text: "<summary>SUMMARY of work so far</summary>" }]);
-      const k = w.agentTurns++;
-      const forced = o.override?.(k);
-      if (forced) return forced;
-      return k < turns
-        ? assistant([{ type: "text", text: `step ${k}` }, call(`c${k}`, k % 2 ? "read" : "bash", k % 2 ? { path: `f${k}.py` } : { command: `run ${k}` })])
-        : assistant([{ type: "text", text: "All done." }]);
+      const reply = answer(req);
+      if (!o.usage || reply.stopReason === "error") return reply;
+      const input = tokens(req.messages) + 1500, output = 50; // + system prompt and tool schemas
+      return { ...reply, usage: { ...reply.usage, input, output, totalTokens: input + output } };
     },
     async tool(c) {
       w.toolCalls.push(c);

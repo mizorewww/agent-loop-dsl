@@ -1,6 +1,7 @@
-import { estimateTokens } from "@earendil-works/pi-coding-agent";
-import { askInContext, defineCompaction, extractXmlTag, overWindow, splitByTokens } from "../../lib/compaction";
-import { handoffMessage, user } from "../../lib/msg";
+import {
+  answerText, defineCompaction, estimate, extractXmlTag, inContextRequest, overWindow, splitByTokens, summarize,
+} from "../../lib/compaction";
+import { handoffMessage } from "../../lib/msg";
 
 // Condensed from gemini-cli's compression prompt and its two-pass (generate, then verify) flow.
 const SYSTEM = `You are the component that summarizes internal chat history into a given structure. When the history grows too large, you distill it into a concise, structured XML snapshot. This snapshot is CRITICAL: it becomes the agent's only memory of the past. Preserve every crucial detail, plan, error and user directive. Output only:
@@ -16,14 +17,19 @@ export const geminiCompact = ({ threshold = 0.5, preserve = 0.3 } = {}) => defin
   name: "gemini",
   when: overWindow(threshold),
   async rewrite(msgs, ctx) {
-    const total = msgs.reduce((n, m) => n + estimateTokens(m), 0);
-    const [old, recent] = splitByTokens(msgs, preserve * total);
+    const [old, recent] = splitByTokens(msgs, preserve * estimate(msgs));
     if (old.length === 0) return msgs;
     const anchor = old.some((m) => m.role === "custom" && m.customType === SNAPSHOT)
       ? "A previous <state_snapshot> exists in the history. You MUST integrate all still-relevant information from that snapshot into the new one."
       : "Generate a new <state_snapshot> based on the provided history.";
-    const draft = await askInContext(old, `${anchor}\n\nFirst, reason in your scratchpad. Then, generate the updated <state_snapshot>.`, ctx, { system: SYSTEM });
-    const final = await askInContext([...old, user(`Your draft:\n${draft}`, old)], VERIFY, ctx, { system: SYSTEM });
+    // Pass 1 drafts; pass 2 continues that same conversation (draft as the model's own turn) and verifies it.
+    // Tools stay declared (the history has tool calls) but are switched off.
+    const ask = inContextRequest(old, `${anchor}\n\nFirst, reason in your scratchpad. Then, generate the updated <state_snapshot>.`, ctx, SYSTEM);
+    if (ctx.overflow) return [handoffMessage(SNAPSHOT, await summarize(old, `${SYSTEM}\n\n${anchor}`, ctx), msgs), ...recent];
+    const first = await ctx.io.llm(ask, ctx.signal);
+    const draft = answerText(first, "snapshot");
+    const verify = inContextRequest([...ask.messages, first], VERIFY, ctx, SYSTEM);
+    const final = answerText(await ctx.io.llm(verify, ctx.signal), "snapshot");
     const snapshot = extractXmlTag(final, "state_snapshot") ?? extractXmlTag(draft, "state_snapshot") ?? draft;
     return [handoffMessage(SNAPSHOT, `<state_snapshot>\n${snapshot}\n</state_snapshot>`, msgs), ...recent];
   },

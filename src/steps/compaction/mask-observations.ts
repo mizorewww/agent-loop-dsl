@@ -16,7 +16,7 @@ export const maskObservations = ({ keepLast = 5, keepFirst = 0 } = {}) => define
     const obs = observations(msgs);
     const hide = new Set(obs.slice(keepFirst, obs.length - keepLast));
     return msgs.map((m, i) => (hide.has(i) && m.role === "toolResult"
-      ? mask(m, `Old environment output: (${textOf(m).split("\n").length} lines omitted)`)
+      ? mask(m, `Old environment output: (${textOf(m).split("\n").length} lines omitted)`, msgs)
       : m));
   },
 });

@@ -2,7 +2,7 @@ import {
   compact, DEFAULT_COMPACTION_SETTINGS, shouldCompact, type FileOperations,
 } from "@earendil-works/pi-coding-agent";
 import type { Messages } from "../../core/types";
-import { cutPoint, defineCompaction, summarizerStream, tokens } from "../../lib/compaction";
+import { cutPoint, defineCompaction, extractXmlTag, summarizerStream, tokens } from "../../lib/compaction";
 import { stampAfter, toolCalls } from "../../lib/msg";
 
 type CompactionSettings = Parameters<typeof shouldCompact>[2];
@@ -14,9 +14,10 @@ function settings(window: number, o: { reserve?: number; keepRecent?: number }):
   return { enabled: true, reserveTokens, keepRecentTokens };
 }
 
-/** The read / modified file lists pi appends to its summary. */
-function fileOps(msgs: Messages): FileOperations {
-  const ops: FileOperations = { read: new Set(), written: new Set(), edited: new Set() };
+/** The read / modified file lists pi appends to its summary, carried over from the previous summary's lists. */
+function fileOps(msgs: Messages, previousSummary = ""): FileOperations {
+  const lines = (tag: string) => (extractXmlTag(previousSummary, tag) ?? "").split("\n").filter(Boolean);
+  const ops: FileOperations = { read: new Set(lines("read-files")), written: new Set(), edited: new Set(lines("modified-files")) };
   for (const c of msgs.flatMap((m) => toolCalls(m))) {
     const path = c.arguments.path;
     if (typeof path !== "string") continue;
@@ -50,7 +51,7 @@ export const piCompact = (o: { reserve?: number; keepRecent?: number } = {}) => 
       isSplitTurn: split,
       tokensBefore: tokens(msgs),
       previousSummary: previous?.summary,
-      fileOps: fileOps(body.slice(0, keep)),
+      fileOps: fileOps(body.slice(0, keep), previous?.summary),
       settings: s,
     }, ctx.io.model, undefined, undefined, undefined, ctx.signal, undefined, summarizerStream(ctx));
     const summary = { role: "compactionSummary" as const, summary: result.summary, tokensBefore: result.tokensBefore, timestamp: stampAfter(msgs) };

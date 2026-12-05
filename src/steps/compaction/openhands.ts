@@ -1,5 +1,5 @@
 import type { Messages } from "../../core/types";
-import { defineCompaction, splitByTokens, summarize, tokens } from "../../lib/compaction";
+import { defineCompaction, estimate, splitByTokens, summarize, tokens } from "../../lib/compaction";
 import { handoffMessage } from "../../lib/msg";
 
 // Condensed from OpenHands' LLMSummarizingCondenser prompt.
@@ -22,6 +22,8 @@ const callBoundary = (msgs: Messages, i: number) => {
   return i;
 };
 
+const SUMMARY = "openhands-summary";
+
 /** OpenHands: condense when there are more than `maxSize` messages or tokens pass 90% of the window. Keep the first
  *  `keepFirst` messages and a tail (maxSize/2 − keepFirst − 1 messages, and at most half the window); summarize the
  *  middle out of band, previous summary included. */
@@ -29,13 +31,15 @@ export const openhandsCompact = ({ maxSize = 80, keepFirst = 4 } = {}) => define
   name: "openhands",
   when: (msgs, ctx) => msgs.length > maxSize || tokens(msgs) > 0.9 * ctx.window,
   async rewrite(msgs, ctx) {
-    const start = callBoundary(msgs, keepFirst);
+    // The head stops before a previous summary, so that summary is folded into the new one (never kept twice).
+    const previous = msgs.findIndex((m) => m.role === "custom" && m.customType === SUMMARY);
+    const start = callBoundary(msgs, previous >= 0 ? Math.min(previous, keepFirst) : keepFirst);
     const head = msgs.slice(0, start);
-    const [, tail] = splitByTokens(msgs.slice(start), ctx.window / 2 - tokens(head));
+    const [, tail] = splitByTokens(msgs.slice(start), ctx.window / 2 - estimate(head));
     let end = msgs.length - tail.length;
     if (msgs.length > maxSize) end = Math.max(end, callBoundary(msgs, msgs.length - (Math.floor(maxSize / 2) - keepFirst - 1)));
     if (end <= start) return msgs;
     const summary = await summarize(msgs.slice(start, end), PROMPT, ctx);
-    return [...head, handoffMessage("openhands-summary", `<summary>\n${summary}\n</summary>`, msgs), ...msgs.slice(end)];
+    return [...head, handoffMessage(SUMMARY, `<summary>\n${summary}\n</summary>`, msgs), ...msgs.slice(end)];
   },
 });

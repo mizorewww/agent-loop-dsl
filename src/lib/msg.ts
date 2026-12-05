@@ -1,5 +1,5 @@
 /** Small helpers over pi's AgentMessage. */
-import { contentText } from "@earendil-works/pi-ai";
+import { contentText, getSystemMessageText } from "@earendil-works/pi-ai";
 import type { AgentMessage, AssistantMessage, Messages, ToolCall } from "../core/types";
 
 /**
@@ -19,6 +19,7 @@ export const handoffMessage = (kind: string, text: string, after: Messages): Age
 export function textOf(m: AgentMessage): string {
   if (m.role === "compactionSummary" || m.role === "branchSummary") return m.summary;
   if (m.role === "bashExecution") return m.output;
+  if (m.role === "system") return getSystemMessageText(m);
   return contentText(m.content);
 }
 

@@ -1,18 +1,5 @@
-import { pipe } from "../core";
-import { agent } from "../loop";
-import { systemPrompt } from "../steps/init/system-prompt";
-import { identity } from "../steps/view/identity";
-import { llm } from "../steps/think/llm";
-import { runTools } from "../steps/act/run-tools";
-import { append } from "../steps/remember/append";
-import { geminiCompact } from "../steps/remember/gemini-compact";
-import { noToolCalls } from "../steps/next/no-tool-calls";
+import { agent } from "../agent";
+import { geminiCompact } from "../steps/compaction/gemini";
 
-export default agent({
-  init: systemPrompt(),
-  view: identity,
-  think: llm,
-  act: runTools(),
-  remember: pipe(append, geminiCompact()),
-  next: noToolCalls,
-});
+/** Gemini CLI: at 50% of the window, fold the oldest 70% into a self-verified <state_snapshot>. */
+export default agent({ remember: geminiCompact({ threshold: 0.5, preserve: 0.3 }) });

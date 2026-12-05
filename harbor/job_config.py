@@ -16,7 +16,7 @@ import json
 import os
 from urllib.parse import urlparse
 
-STYLES = "pi codex claude-code swe-agent gemini-cli plan-execute".split()  # also: swe-agent-bounded pi-codemode swe-agent-codemode
+STYLES = "pi codex claude-code swe-agent gemini-cli plan-execute".split()  # also: swe-agent-bounded none truncate pi-codemode swe-agent-codemode
 
 p = argparse.ArgumentParser()
 p.add_argument("--job-name", required=True)

@@ -3,16 +3,18 @@ import { styles } from "../src/styles";
 import { textOf } from "../src/lib/msg";
 import { fakeIO, run } from "./fake";
 
-const destructive = ["pi", "codex", "claude-code", "gemini-cli", "plan-execute", "pi-codemode"];
+const destructive = ["pi", "codex", "claude-code", "gemini-cli", "plan-execute", "pi-codemode", "truncate"];
+const never = ["none"]; // the no-compaction reference arm
 
 describe("styles on a scripted agent", () => {
   for (const [name, main] of Object.entries(styles)) {
-    test(`${name}: completes; compacts ${destructive.includes(name) ? "destructively" : "only in view"} with a small window`, async () => {
+    test(`${name}: completes; compacts ${never.includes(name) ? "never" : destructive.includes(name) ? "destructively" : "only in view"} with a small window`, async () => {
       const f = fakeIO({ turns: 12 });
       const r = await run(main, "fix the bug", f.io, 12_000);
       expect(r.reason).toBe("completed");
       const phases = f.compactions().map((e) => e.type === "compaction" && e.phase);
-      if (destructive.includes(name)) expect(phases).toContain("remember");
+      if (never.includes(name)) expect(phases.length).toBe(0);
+      else if (destructive.includes(name)) expect(phases).toContain("remember");
       else expect(phases.length > 0 && phases.every((p) => p === "view")).toBe(true);
       expect(f.compactions().every((e) => e.type === "compaction" && !e.error)).toBe(true);
     });

@@ -29,13 +29,33 @@ export const toolCalls = (m?: AgentMessage): ToolCall[] =>
   isAssistant(m) ? m.content.filter((c): c is ToolCall => c.type === "toolCall") : [];
 
 const FILE_TOOLS = new Set(["read", "edit", "write"]);
-const SCRIPT_PATHS = /tools\.(read|edit|write)\(\s*\{[^}]*?["']?\bpath["']?\s*:\s*(["'`])([^"'`$]+)\2/g;
+const SCRIPT_CALL = /tools\.(read|edit|write)\(/g;
+const PATH_ARG = /["']?\bpath["']?\s*:\s*(["'`])([^"'`$]+)\1/;
+
+/** The argument text of a call whose "(" ends at `start`: up to the matching ")" (quotes and brackets tracked). */
+function callArgs(code: string, start: number): string {
+  let depth = 1, quote = "";
+  for (let i = start; i < code.length; i++) {
+    const ch = code[i]!;
+    if (quote) { if (ch === "\\") i++; else if (ch === quote) quote = ""; continue; }
+    if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+    else if ("([{".includes(ch)) depth++;
+    else if (")]}".includes(ch) && --depth === 0) return code.slice(start, i);
+  }
+  return code.slice(start);
+}
 
 /** Files a tool call names, in order: the `path` of read/edit/write calls, and of the same calls written with a literal
- *  path inside a codemode script (`tools.read({ path: "a.py" })`); computed paths in scripts are not seen. */
+ *  `path` anywhere in their arguments inside a codemode script (`tools.edit({ edits: [...], path: "a.py" })`);
+ *  computed paths in scripts are not seen. */
 export function fileOps(c: ToolCall): { tool: string; path: string }[] {
   if (FILE_TOOLS.has(c.name) && typeof c.arguments.path === "string") return [{ tool: c.name, path: c.arguments.path }];
-  if (c.name === "codemode" && typeof c.arguments.code === "string")
-    return [...c.arguments.code.matchAll(SCRIPT_PATHS)].map((m) => ({ tool: m[1]!, path: m[3]! }));
+  if (c.name === "codemode" && typeof c.arguments.code === "string") {
+    const code = c.arguments.code;
+    return [...code.matchAll(SCRIPT_CALL)].flatMap((m) => {
+      const path = PATH_ARG.exec(callArgs(code, m.index! + m[0].length))?.[2];
+      return path ? [{ tool: m[1]!, path }] : [];
+    });
+  }
   return [];
 }

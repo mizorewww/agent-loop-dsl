@@ -39,13 +39,15 @@ export function agent(spec: AgentSpec | (() => AgentSpec)): Program {
       window: run.window ?? s.window ?? run.io.model.contextWindow,
       turn: 0, signal: run.signal,
     };
-    const messages: Messages = await chain(s.init, "init")([user(task)], ctx);
+    ctx.task = user(task);
+    const messages: Messages = await chain(s.init, "init")([ctx.task], ctx);
+    const remember = chain(s.remember, "remember");
     return loop({
       view: chain(s.view, "view"),
       think: s.think ?? llm,
       act: s.act ?? runTools(),
       stop: s.stop ?? noToolCalls,
-      remember: run.remember ? run.remember(chain(s.remember, "remember")) : chain(s.remember, "remember"),
+      remember: run.remember ? run.remember(remember) : remember,
     }, messages, ctx);
   };
 }

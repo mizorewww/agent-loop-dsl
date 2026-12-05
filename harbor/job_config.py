@@ -13,7 +13,7 @@ OLLAMA_API_KEY / OLLAMA_BASE_URL from the env of the `harbor run` process.
 import argparse
 import json
 
-STYLES = "pi codex claude-code swe-agent gemini-cli plan-execute".split()
+STYLES = "pi codex claude-code swe-agent gemini-cli plan-execute".split()  # also: pi-codemode swe-agent-codemode
 
 p = argparse.ArgumentParser()
 p.add_argument("--job-name", required=True)
@@ -31,20 +31,28 @@ p.add_argument("--agent-timeout-multiplier", type=float, default=1.0)
 p.add_argument("--max-retries", type=int, default=3)
 p.add_argument("--fuel", type=int, default=None)
 p.add_argument("--thinking", default="max")
+p.add_argument("--tools", default=None, help="direct|codemode-on|codemode-only (default: each style's own)")
+p.add_argument("--bounded", nargs="*", default=None,
+               help="--bounded limits as an experiment factor; 'none' = faithful (e.g. --bounded none 0.6)")
 a = p.parse_args()
 
 name, _, ref = a.dataset.partition("@")
 agents = []
 for w in a.windows:
     for s in a.styles:
-        kwargs = {"style": s, "window": w, "thinking": a.thinking}
-        if a.fuel is not None:
-            kwargs["fuel"] = a.fuel
-        agents.append({
-            "name": "dslh_agent:Dslh", "model_name": a.model, "kwargs": kwargs,
-            # batched-eval-parity has allow_internet = false; the agent still needs the model API.
-            "extra_allowed_hosts": ["ollama.com"],
-        })
+        for b in a.bounded or ["none"]:
+            kwargs = {"style": s, "window": w, "thinking": a.thinking}
+            if a.fuel is not None:
+                kwargs["fuel"] = a.fuel
+            if a.tools:
+                kwargs["tools"] = a.tools
+            if b != "none":
+                kwargs["bounded"] = b
+            agents.append({
+                "name": "dslh_agent:Dslh", "model_name": a.model, "kwargs": kwargs,
+                # batched-eval-parity has allow_internet = false; the agent still needs the model API.
+                "extra_allowed_hosts": ["ollama.com"],
+            })
 
 config = {
     "job_name": a.job_name, "jobs_dir": a.jobs_dir, "n_samples": a.attempts,

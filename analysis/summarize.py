@@ -67,8 +67,10 @@ def cost(i: float, c: float, o: float) -> float:
 
 
 def event_stats(ev: list[dict]) -> dict:
-    """Token/cost totals from events.jsonl. LLM calls in the contiguous run of llm events right
-    before a compaction event are that compaction's calls (summaries run after the turn's tools)."""
+    """Token/cost totals from events.jsonl. A compaction's LLM calls are the summary-shaped llm events
+    (no tool calls, not an error) since the turn's last tool/agent event, right before a remember
+    compaction event: summaries run after the turn's tools; file re-reads (claude-code) and retries in
+    between do not break the run; view projections and overflowed agent calls take no LLM cost."""
     s = dict(input=0, cacheRead=0, output=0, llm=0, comp_llm=0, comp_cost=0.0, peak=0,
              compactions=0, compactions_failed=0, projections=0, main_llm=0, retries=0)
     pending: list[dict] = []
@@ -78,11 +80,15 @@ def event_stats(ev: list[dict]) -> dict:
             i, c, o = e.get("in") or 0, e.get("cacheRead") or 0, e.get("out") or 0
             s["input"] += i; s["cacheRead"] += c; s["output"] += o; s["llm"] += 1
             s["peak"] = max(s["peak"], i + c + (e.get("cacheWrite") or 0))
-            pending.append(e)
+            if (e.get("calls") or 0) == 0 and e.get("stop") != "error":
+                pending.append(e)
+            else:
+                pending = []  # an agent turn (tool calls) or an overflowed call: not a summary
         elif kind == "compaction":
-            for p in pending:
-                s["comp_llm"] += 1
-                s["comp_cost"] += cost(p.get("in") or 0, p.get("cacheRead") or 0, p.get("out") or 0)
+            if e.get("phase") != "view":
+                for p in pending:
+                    s["comp_llm"] += 1
+                    s["comp_cost"] += cost(p.get("in") or 0, p.get("cacheRead") or 0, p.get("out") or 0)
             pending = []
             if e.get("phase") == "view":
                 s["projections"] += 1
@@ -92,6 +98,8 @@ def event_stats(ev: list[dict]) -> dict:
                 s["compactions"] += 1
         elif kind == "retry":
             s["retries"] += 1
+        elif kind in ("read", "compaction-violation", "bounded-fallback"):
+            pass  # claude-code re-reads files between its summary and its compaction event
         else:
             pending = []
     s["main_llm"] = s["llm"] - s["comp_llm"]
@@ -227,7 +235,7 @@ def per_style(sel: list[dict]) -> list[dict]:
         groups[(r["style"], r["window"])].append(r)
     order = {s: i for i, s in enumerate(STYLES)}
     out = []
-    for (style, window), rs in sorted(groups.items(), key=lambda kv: (kv[0][1], order.get(kv[0][0], 99))):
+    for (style, window), rs in sorted(groups.items(), key=lambda kv: (kv[0][1], order.get(kv[0][0].split("+")[0], 99), kv[0][0])):
         sc = [r for r in rs if r["scored"]]
         by_task = defaultdict(list)
         for r in sc:
@@ -283,7 +291,7 @@ def fmt(v, kind=""):
 def markdown(stats: list[dict]) -> str:
     h = ("| style | win | pass (95% CI) | n scored | n infra | $/trial mean / med | $/pass | cache hit "
          "| turns | compactions (trials w/ ≥1) | comp. cost share | peak ctx med / max "
-         "| exits c/fuel/ovf/to/err | agent min (med) |")
+         "| exits c/fuel/ovf/to/err | no-shrink / thrash / fallbacks | post-comp. ctx | agent min (med) |")
     lines = [h, "|" + "---|" * (h.count("|") - 1)]
     for s in stats:
         lines.append(
@@ -294,6 +302,7 @@ def markdown(stats: list[dict]) -> str:
             f"| {fmt(s['compactions_mean'])} ({s['trials_with_compaction']}) | {fmt(s['comp_cost_share'], 'pct')} "
             f"| {fmt(float(s['peak_ctx_median']), 'k')} / {fmt(float(s['peak_ctx_max']), 'k')} "
             f"| {s['exit_completed']}/{s['exit_out_of_fuel']}/{s['exit_context_overflow']}/{s['exit_timeout']}/{s['exit_error']} "
+            f"| {s['no_shrink_total']} / {s['thrash_total']} / {s['bounded_fallbacks_total']} | {fmt(s['post_frac_mean'], 'pct')} "
             f"| {fmt(s['agent_sec_median'] / 60 if s['agent_sec_median'] == s['agent_sec_median'] else float('nan'))} |")
     return "\n".join(lines) + "\n"
 
@@ -338,7 +347,7 @@ def main():
 
     # task x style matrix (1 pass / 0 fail / blank infra); attempts averaged
     cols = sorted({(r["style"], r["window"]) for r in sel},
-                  key=lambda k: (k[1], STYLES.index(k[0]) if k[0] in STYLES else 99))
+                  key=lambda k: (k[1], STYLES.index(k[0].split("+")[0]) if k[0].split("+")[0] in STYLES else 99))
     cell = defaultdict(list)
     for r in sc:
         cell[(r["task"], r["style"], r["window"])].append(1.0 if r["reward"] >= 1.0 else 0.0)

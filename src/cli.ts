@@ -97,7 +97,7 @@ function onEvent(e: Event) {
   } else if (e.type === "bounded-fallback") {
     const { messages, type: _, ...rest } = e;
     log("bounded-fallback", rest, `${e.before} -> ${e.after} tokens (limit ${Math.round(e.limit)})${e.exceeded ? " EXCEEDED: pinned content is over the limit" : ""}`);
-    transcript((s) => s.appendCustomEntry("dslh.compaction", { ...rest, name: "bounded-fallback", messages }));
+    if (e.phase === "remember") transcript((s) => s.appendCustomEntry("dslh.compaction", { ...rest, name: "bounded-fallback", messages }));
   }
 }
 

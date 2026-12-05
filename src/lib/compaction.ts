@@ -9,13 +9,20 @@ import type { StreamFn } from "@earendil-works/pi-agent-core";
 import {
   contentText, createAssistantMessageEventStream, getSystemMessageText, isContextOverflow, type AssistantMessage,
 } from "@earendil-works/pi-ai";
-import { estimateContextTokens, estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
+import { estimateContextTokens, estimateMessageTokens, estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { OutOfFuel } from "../core/run";
 import type { AgentMessage, Ctx, Messages, Rewrite } from "../core/types";
 import { stampAfter, user } from "./msg";
 
 /** Context size in tokens: pi's estimate, anchored on the provider-reported usage of the latest valid reply. */
 export const tokens = (msgs: Messages): number => estimateContextTokens(convertToLlm(msgs)).tokens;
+
+/** The messages alone, never anchored on provider usage (what `tokens` returns right after a compaction restamps). */
+export const messageTokens = (msgs: Messages): number => convertToLlm(msgs).reduce((n, m) => n + estimateMessageTokens(m), 0);
+
+/** What `tokens` sees beyond the messages: when anchored on a reply's usage, that usage also counts the system prompt,
+ *  the tool declarations and the provider tokenizer's difference from the estimate. 0 when unanchored. */
+export const overhead = (msgs: Messages): number => Math.max(0, tokens(msgs) - messageTokens(msgs));
 
 /** Size of messages on their own (pi's per-message estimate; never anchored on a reply's whole-request usage). */
 export const estimate = (msgs: Messages): number => msgs.reduce((n, m) => n + estimateTokens(m), 0);
@@ -44,37 +51,47 @@ export interface CompactionSpec {
  * Name a rewrite, give it a trigger, and log a `compaction` event whenever it changes the messages. A failed compaction
  * is logged and leaves the messages as they were (fuel and aborts still propagate).
  *
- * Contracts, checked after every compaction that changed the messages and reported as `compaction-violation` events.
- * They never block or alter the result, so a faithful style keeps its native behavior and its violations are findings:
- * - no-shrink: tokens(after) ≥ tokens(before).
- * - thrash: tokens(after) ≥ trigger − δ (δ = margin · window), i.e. the next turn will likely compact again.
- *   Only for compactions with a token `trigger`.
+ * Contracts, checked whenever the compaction fired (its `when` held, or the context overflowed), and reported as
+ * `compaction-violation` events. They never block or alter the result, so a faithful style keeps its native behavior
+ * and its violations are findings. A compaction that fired but returned the messages unchanged (no cut point, or it
+ * failed) is checked too: it did not shrink.
+ * - no-shrink: messageTokens(after) ≥ messageTokens(before).
+ * - thrash: messageTokens(after) + overhead(before) ≥ trigger − δ (δ = margin · window): the context the next turn
+ *   will measure (messages plus what the last reply's usage added: system prompt, tool declarations, tokenizer
+ *   difference) is still near the trigger. Only for compactions with a token `trigger`.
+ * Both sides are measured the same way: `tokens(before)` is usually anchored on provider usage (which includes the
+ * system prompt and tools) while `tokens(after)` is not, so comparing those two would hide violations.
  */
 export function defineCompaction(c: CompactionSpec): Rewrite {
   return async (msgs, ctx) => {
     if (!(ctx.overflow && ctx.phase === "remember") && !c.when(msgs, ctx)) return msgs;
+    if (ctx.attempt) ctx.attempt.fired = true;
     const phase = ctx.phase ?? "remember", before = tokens(msgs);
     const log = (out: Messages, after: number, error?: string) => ctx.io.emit({
-      type: "compaction", name: c.name, phase, turn: ctx.turn, before, after, window: ctx.window,
+      type: "compaction", name: c.name, phase, turn: ctx.turn, before, after, next: messageTokens(out) + overhead(msgs), window: ctx.window,
       msgsBefore: msgs.length, msgsAfter: out.length, messages: out, ...(error ? { error } : {}),
     });
+    const check = (out: Messages) => {
+      const b = messageTokens(msgs), a = messageTokens(out), extra = overhead(msgs);
+      const trigger = c.trigger?.(ctx) ?? null, margin = (c.margin ?? THRASH_MARGIN) * ctx.window;
+      const violation = (kind: "no-shrink" | "thrash") => ctx.io.emit({
+        type: "compaction-violation", name: c.name, phase, turn: ctx.turn, kind, before: b, after: a, overhead: extra,
+        trigger, margin, window: ctx.window,
+      });
+      if (a >= b) violation("no-shrink");
+      if (trigger !== null && a + extra >= trigger - margin) violation("thrash");
+    };
     let out: Messages;
     try {
       out = await c.rewrite(msgs, ctx);
     } catch (e) {
       if (e instanceof OutOfFuel || ctx.signal?.aborted) throw e;
       log(msgs, before, e instanceof Error ? e.message : String(e));
+      check(msgs);
       return msgs;
     }
-    if (out === msgs) return out;
-    const after = tokens(out);
-    log(out, after);
-    const trigger = c.trigger?.(ctx) ?? null, margin = (c.margin ?? THRASH_MARGIN) * ctx.window;
-    const violation = (kind: "no-shrink" | "thrash") => ctx.io.emit({
-      type: "compaction-violation", name: c.name, phase, turn: ctx.turn, kind, before, after, trigger, margin, window: ctx.window,
-    });
-    if (after >= before) violation("no-shrink");
-    if (trigger !== null && after >= trigger - margin) violation("thrash");
+    if (out !== msgs) log(out, tokens(out));
+    check(out);
     return out;
   };
 }
@@ -128,15 +145,20 @@ export const REASONING_HEADROOM = 32_768;
  * `maxTokens` caps a summary's visible text at that many tokens (pi's estimate: 3.5 chars per token), so a compaction
  * that keeps K tokens and adds one capped summary has |out| ≤ K + maxTokens (+ its fixed wrapper text).
  * Interaction with reasoning (thinking max): on OpenAI-compatible APIs reasoning and answer share `max_tokens`, so a cap
- * sent as-is could be eaten by reasoning and leave no summary. For a reasoning model the request therefore allows
- * maxTokens + REASONING_HEADROOM output tokens, and the cap is enforced on the visible text: a longer answer is cut
+ * sent as-is could be eaten by reasoning and leave no summary. When the world reasons (reasoning model, thinking not
+ * "off") the request therefore allows maxTokens + REASONING_HEADROOM output tokens (clamped to model.maxTokens), and the cap is enforced on the visible text: a longer answer is cut
  * (with a marker inside the budget), and an answer cut off by the output limit is kept if it has text. Unset: unchanged.
  */
 export interface SummaryCap { maxTokens?: number }
 
-/** Request options for a (possibly capped) summary. */
-export const summaryOptions = (ctx: Ctx, o: SummaryCap) =>
-  o.maxTokens === undefined ? {} : { maxTokens: o.maxTokens + (ctx.io.model.reasoning ? REASONING_HEADROOM : 0) };
+/** Request options for a (possibly capped) summary: headroom only when the model reasons on these calls (a reasoning
+ *  model and a world thinking level other than "off"), never above the model's own output limit. */
+export function summaryOptions(ctx: Ctx, o: SummaryCap) {
+  if (o.maxTokens === undefined) return {};
+  const reasoning = ctx.io.model.reasoning && ctx.io.thinking !== undefined && ctx.io.thinking !== "off";
+  const want = o.maxTokens + (reasoning ? REASONING_HEADROOM : 0);
+  return { maxTokens: ctx.io.model.maxTokens > 0 ? Math.min(want, ctx.io.model.maxTokens) : want };
+}
 
 const CUT = "\n[summary truncated]";
 

@@ -35,21 +35,23 @@ The same Rewrite can go in either place. To create one, call `defineCompaction({
 - `tokens` and `overWindow`
 - `splitByTokens` and `keepLastTokens`
 - `summarize` (out of band) and `askInContext` (in context, with tools declared but `toolChoice: "none"`)
-- `mask`, `handoffMessage` and `extractXmlTag`
+- `mask` and `extractXmlTag` (plus `handoffMessage` from `src/lib/msg.ts`)
 
 ### Compaction contracts
 
-`defineCompaction` checks two contracts after every compaction that changed the messages:
-- **no-shrink:** tokens(after) ≥ tokens(before).
-- **thrash:** tokens(after) ≥ trigger − δ, with δ = 5% of the window by default (`margin`).
+`defineCompaction` checks two contracts whenever a compaction fires, including when it fails or finds no cut point and returns the messages unchanged:
+- **no-shrink:** messages(after) ≥ messages(before).
+- **thrash:** messages(after) + overhead ≥ trigger − δ, with δ = 5% of the window by default (`margin`).
+
+Both checks use `messageTokens`, pi's per-message estimate, on both sides. `overhead` is what the last reply's provider usage adds on top of the messages: the system prompt, tool declarations, and the tokenizer's difference from the estimate. With it, the thrash check sees the size the next turn's trigger will measure. Comparing raw `tokens` would mix a usage-anchored "before" with an unanchored "after".
 
 The thrash check applies only to compactions with a token `trigger`: pi, codex, claude-code, gemini-cli and truncate. Count-based ones, such as mask-observations, are checked for shrinking only.
 
 A violation emits a `compaction-violation` event and changes nothing. Faithful styles keep their native behavior, so their violations are findings.
 
-`bounded(r, { limit })` (`steps/compaction/bounded.ts`) is opt-in. When `r` compacts to more than `limit` (a fraction of the window, or tokens), it applies a deterministic fallback. The fallback keeps the task, a note, and the newest messages that fit. If not even the newest turn fits, that turn is kept with its tool outputs cut to fit.
+`bounded(r, { limit })` (`steps/compaction/bounded.ts`) is opt-in. When `r` compacts to more than `limit` (a fraction of the window, or tokens), it applies a deterministic fallback. "Compacts" means `r` changed the messages, a `defineCompaction` inside it fired, `r` threw, or the context overflowed. The fallback keeps the run's task (pinned even after an earlier summary replaced it), a note, and the newest messages that fit. If not even the newest turn fits, that turn is kept with its tool outputs cut to fit.
 
-Proposition: if tokens([task, note]) ≤ limit, every compaction through `bounded(r)` yields tokens(out) ≤ limit, for any `r`. Tokens are pi's estimate, and the bound covers only turns where `r` fires. When the task alone is too big, the fallback event says `exceeded: true`.
+Proposition: if messages([task, note]) + overhead ≤ limit, then every compaction through `bounded(r)` yields messages(out) + overhead ≤ limit, for any `r`, including failing or throwing ones. Tokens are pi's estimate, and the bound covers only turns where `r` compacts. When the task alone is too big, the fallback event says `exceeded: true`.
 
 `--bounded <limit>` wraps any style's `remember` this way. A style with no `remember` step, such as swe-agent, is unaffected.
 
@@ -81,7 +83,9 @@ export default agent({ tools: codemode({ mode: "only" }), remember: piCompact() 
 
 The model writes JavaScript that calls `await tools.<name>(args)` inside pi-codemode's QuickJS sandbox. Only the script's output becomes the tool result, so nested results never enter the context.
 
-Every nested call is an ordinary `io.tool` call with id `<codemode id>/<n>`, so it burns fuel and is recorded. The whole script is one `io.script` step, and a replay returns the recorded result.
+Every nested call is an ordinary `io.tool` call with id `<codemode id>/<n>`, so it burns fuel and is recorded. The whole script is one `io.script` step. A replay does not run the script again, because its timing, `Date.now()` and `Math.random()` could differ. It serves the recorded nested calls, burning the same fuel and emitting the same events, then the recorded result.
+
+Running out of fuel stops the sandbox at once. A script returns only after every nested call it started has settled.
 
 A codemode call is a normal toolCall/toolResult pair, so masking and cut points need no changes. The pi and claude-code compactions also find literal `path: "…"` arguments inside scripts; computed paths are not seen.
 
@@ -144,7 +148,7 @@ dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|pi-codemode
 - **`--window`:** the context window that compaction triggers measure against.
 - **Exit codes:** 0 when the agent finishes, 2 when it runs out of fuel, 130 when interrupted, and 1 on any other error.
 - **`<log>/` contents:**
-  - `events.jsonl`: one line per llm, tool, read, retry or compaction event
+  - `events.jsonl`: one line per start, llm, tool, codemode, read, retry, compaction, compaction-violation, bounded-fallback or error event
   - `summary.json`: totals, including tokens, `peakContextTokens`, cost, compactions, view projections, `contracts`, and `codemode`. The `contracts` block holds violations by kind, bounded fallbacks, and the mean post-compaction size as a fraction of the window. The `codemode` block holds the counts of scripts and nested calls. It also holds `outputChars`, the text that entered the context, against `nestedResultChars`, the text that stayed in scripts.
   - `session/*.jsonl`: the pi session transcript
 

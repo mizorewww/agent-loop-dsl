@@ -1,5 +1,6 @@
 import type { Ctx, Messages, Rewrite } from "../../core/types";
-import { tokens } from "../../lib/compaction";
+import { OutOfFuel } from "../../core/run";
+import { messageTokens, overhead, tokens } from "../../lib/compaction";
 import { handoffMessage, textOf } from "../../lib/msg";
 
 const NOTE = "bounded-note";
@@ -42,7 +43,7 @@ function newestTurnCut(head: Messages, rest: Messages, limit: number): Messages 
     return text.length <= chars ? m : { ...m, content: [{ type: "text" as const, text: text.slice(0, chars) + CUT }] };
   })];
   if (tokens(cut(0)) > limit) return undefined;
-  let lo = 0, hi = Math.max(0, ...turn.map((m) => textOf(m).length));
+  let lo = 0, hi = Math.max(0, ...turn.filter((m) => m.role === "toolResult").map((m) => textOf(m).length));
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
     if (tokens(cut(mid)) <= limit) lo = mid; else hi = mid - 1;
@@ -51,37 +52,50 @@ function newestTurnCut(head: Messages, rest: Messages, limit: number): Messages 
 }
 
 /**
- * `bounded(r, { limit, fallback })`: run `r`; if it compacted (changed the messages, or the context overflowed) and the
- * result is over `limit` (a fraction of the window if ≤ 1, else tokens), replace the result by
- * `fallback(pinned, r's result without pinned)` and emit a `bounded-fallback` event.
+ * `bounded(r, { limit, fallback })`: run `r`; if it compacted and the result is over `limit` (a fraction of the window
+ * if ≤ 1, else tokens), replace the result by `fallback(pinned, rest, limit − overhead)` and emit `bounded-fallback`.
+ * "r compacted" means: it changed the messages, a `defineCompaction` inside it fired (even if it then failed or found
+ * no cut point), r threw (anything but fuel/abort), or the context overflowed.
  *
- * Proposition. Let pinned = the task (first user message of the input), and let tokens([...pinned, note]) ≤ limit
- * (note: the fallback's one-line marker). Then for ANY rewrite r (LLM summary, agent-written, adversarial, failing),
- * every compaction through bounded(r) returns messages with tokens(out) ≤ limit, measured by `tokens` (pi's estimate).
- * Proof: either r's result is already ≤ limit and is returned, or keepNewest's result is returned, which is
- * [...pinned, note] (≤ limit by assumption) or a candidate that passed `tokens(candidate) ≤ limit`. (The measure
- * matters: candidates are measured with the same `tokens` the bound is stated in, so no additivity is assumed.)
- * Conditions: it says nothing about turns where r does not fire (bounded never compacts on its own), about the
- * provider's real tokenizer (only pi's estimate), or about the quality of what is kept. If pinned is too large the
- * bound cannot hold: the fallback still returns [...pinned, note] and the event says `exceeded: true`.
- * A custom `fallback` must itself guarantee ≤ limit; bounded checks the result and reports `exceeded` if it does not.
+ * Measure: size(m) = messageTokens(m) + overhead(input), where overhead is what the last reply's provider usage adds
+ * beyond the messages (system prompt, tool declarations, tokenizer difference; 0 without usage). This is what
+ * `tokens` will report on the next turn once a reply anchors it again, i.e. the measure compaction triggers use.
+ *
+ * Proposition. Let pinned = the run's task (`ctx.task`, set by `agent()`; else the input's first user message) and
+ * size([...pinned, note]) ≤ limit (note: the fallback's one-line marker). Then for ANY rewrite r (LLM summary,
+ * agent-written, adversarial, failing, throwing), whenever r compacted, size(bounded(r)(msgs)) ≤ limit.
+ * Proof: the result is r's own output only if its size is ≤ limit; otherwise it is keepNewest's output, which is
+ * [...pinned, note] (≤ limit by assumption) or a candidate that passed `tokens(candidate) ≤ limit − overhead`, and
+ * tokens(candidate) = messageTokens(candidate) because the note is stamped after every message (no usage anchor).
+ * Conditions: nothing is claimed for turns where r does not compact (bounded never compacts on its own), for the
+ * provider's real tokenizer beyond what `overhead` captured at this turn, or for the quality of what is kept. If the
+ * pinned task is too large the bound cannot hold: the fallback returns [...pinned, note] and the event says
+ * `exceeded: true`. A custom `fallback` must guarantee the bound itself; bounded reports `exceeded` if it does not.
  */
 export function bounded(r: Rewrite, o: { limit: number; fallback?: Fallback; name?: string }): Rewrite {
   const fallback = o.fallback ?? keepNewest;
   return async (msgs, ctx) => {
-    const out = await r(msgs, ctx);
-    if (out === msgs && !ctx.overflow) return out;
+    const attempt = { fired: false };
+    let out: Messages, threw = false;
+    try {
+      out = await r(msgs, { ...ctx, attempt });
+    } catch (e) {
+      if (e instanceof OutOfFuel || ctx.signal?.aborted) throw e;
+      out = msgs; threw = true;
+    }
+    if (out === msgs && !attempt.fired && !threw && !ctx.overflow) return out;
     const limit = o.limit <= 1 ? o.limit * ctx.window : o.limit;
-    const before = tokens(out);
+    const extra = overhead(msgs);
+    const before = messageTokens(out) + extra;
     if (before <= limit) return out;
-    const task = msgs.find((m) => m.role === "user");
+    const task = ctx.task ?? msgs.find((m) => m.role === "user");
     const pinned = task ? [task] : [];
     const rest = out.filter((m) => m !== task && !(m.role === "custom" && m.customType === NOTE));
-    const fixed = fallback(pinned, rest, limit, ctx);
-    const after = tokens(fixed);
+    const fixed = fallback(pinned, rest, limit - extra, ctx);
+    const after = messageTokens(fixed) + extra;
     ctx.io.emit({
       type: "bounded-fallback", name: o.name ?? "bounded", phase: ctx.phase ?? "remember", turn: ctx.turn,
-      before, after, limit, window: ctx.window, exceeded: after > limit, messages: fixed,
+      before, after, overhead: extra, limit, window: ctx.window, exceeded: after > limit, messages: fixed,
     });
     return fixed;
   };

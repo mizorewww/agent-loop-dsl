@@ -164,9 +164,9 @@ describe("summary maxTokens", () => {
     expect(text).toEndWith("[summary truncated]");
     expect(world.requests.at(-1)!.options?.maxTokens).toBe(300); // fake model has no reasoning: no headroom
     const reasoning = setup(16_000, { respond: () => longSummary(10) });
-    (reasoning.ctx.io as { model: unknown }).model = { ...reasoning.ctx.io.model, reasoning: true };
+    Object.assign(reasoning.ctx.io, { model: { ...reasoning.ctx.io.model, reasoning: true, maxTokens: 131_072 }, thinking: "max" });
     await summarize(await history(1), "summarize", reasoning.ctx, { maxTokens: 300 });
-    expect(reasoning.world.requests.at(-1)!.options?.maxTokens).toBe(300 + 32_768);
+    expect(reasoning.world.requests.at(-1)!.options?.maxTokens).toBe(300 + 32_768); // thinking on: reasoning headroom
   });
 
   test("a reply cut off by the limit is kept if it has text; default unchanged", async () => {

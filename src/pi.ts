@@ -71,6 +71,7 @@ export function piWorld(o: PiWorldOptions): World {
   return {
     model: o.model,
     tools,
+    ...(o.thinking === undefined ? {} : { thinking: o.thinking }),
 
     async llm(req, signal) {
       const context = { systemPrompt: req.system, messages: convertToLlm(req.messages), tools: req.tools };

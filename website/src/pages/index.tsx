@@ -10,29 +10,106 @@ import styles from './index.module.css';
 
 const GITHUB = 'https://github.com/mizorewww/agent-loop-dsl';
 
-// Copied from src/styles/*.ts
-const STYLES: {id: string; code: string; caption: ReactNode}[] = [
+const EXAMPLES: {id: string; code: string; caption: ReactNode}[] = [
   {
-    id: 'codex',
-    code: `export default agent({ remember: codexCompact({ threshold: 0.9 }) });`,
-    caption: <Translate id="homepage.style.codex">到窗口 90% 时总结历史。</Translate>,
+    id: 'minimal',
+    code: `import { start, toolCalls, type Program } from "./src/dsl";
+
+const main: Program = async (task, run) => {
+  const session = start(task, run);
+  let history = [session.task];
+
+  for (let turn = 1; ; turn++) {
+    const reply = await session.query(history);
+    if (session.isOverflow(reply)) {
+      const smaller = await session.recover(history, turn);
+      if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
+      history = smaller;
+      continue;
+    }
+
+    const results = await session.execute(reply, history, turn);
+    history = [...history, reply, ...results];
+    if (toolCalls(reply).length === 0) {
+      return { messages: history, turns: turn, reason: "completed" };
+    }
+  }
+};
+
+export default main;`,
+    caption: (
+      <Translate id="homepage.example.minimal">
+        最小显式 loop：查询模型、执行工具，并在模型不再调用工具时结束。
+      </Translate>
+    ),
   },
   {
-    id: 'swe-agent',
-    code: `export default agent({ view: maskObservations({ keepLast: 5 }) });`,
-    caption: <Translate id="homepage.style.sweAgent">只显示最近 5 个 tool 输出。</Translate>,
+    id: 'view',
+    code: `import { maskObservations, start, toolCalls, type Program } from "./src/dsl";
+
+const main: Program = async (task, run) => {
+  const session = start(task, run);
+  const mask = maskObservations({ keepLast: 5 });
+  let history = [session.task];
+
+  for (let turn = 1; ; turn++) {
+    const context = await session.view(history, turn, mask);
+    const reply = await session.query(context);
+    if (session.isOverflow(reply)) {
+      const smaller = await session.recover(history, turn);
+      if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
+      history = smaller;
+      continue;
+    }
+
+    const results = await session.execute(reply, context, turn);
+    history = [...history, reply, ...results];
+    if (toolCalls(reply).length === 0) {
+      return { messages: history, turns: turn, reason: "completed" };
+    }
+  }
+};
+
+export default main;`,
+    caption: (
+      <Translate id="homepage.example.view">
+        用 session.view 遮盖旧工具输出：只改变模型所见 context，完整 history 保持不变。
+      </Translate>
+    ),
   },
   {
-    id: 'plan-execute',
-    code: `export default agent(() => {
-  let current = "";
-  return {
-    init: plan((p) => (current = p)),
-    view: [maskObservations({ keepLast: 8 }), showPlan(() => current)],
-    remember: [piCompact(), reflectOnErrors(3)],
-  };
-});`,
-    caption: <Translate id="homepage.style.planExecute">计划始终可见，并遮盖旧输出。</Translate>,
+    id: 'remember',
+    code: `import { piCompact, start, toolCalls, type Program } from "./src/dsl";
+
+const main: Program = async (task, run) => {
+  const session = start(task, run);
+  const compact = piCompact();
+  let history = [session.task];
+
+  for (let turn = 1; ; turn++) {
+    const reply = await session.query(history);
+    if (session.isOverflow(reply)) {
+      const smaller = await session.recover(history, turn, compact);
+      if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
+      history = smaller;
+      continue;
+    }
+
+    const results = await session.execute(reply, history, turn);
+    history = [...history, reply, ...results];
+    if (toolCalls(reply).length === 0) {
+      return { messages: history, turns: turn, reason: "completed" };
+    }
+    history = await session.remember(history, turn, compact);
+  }
+};
+
+export default main;`,
+    caption: (
+      <Translate id="homepage.example.remember">
+        在非结束轮用 session.remember 持久化压缩 history，溢出时用同一 rewrite 恢复。
+      </Translate>
+    ),
   },
 ];
 
@@ -40,12 +117,12 @@ const LINKS: {to: string; title: ReactNode; body: ReactNode}[] = [
   {
     to: '/docs/quickstart',
     title: <Translate id="homepage.link.quickstart.title">快速开始</Translate>,
-    body: <Translate id="homepage.link.quickstart.body">在一个任务上运行内置 style。</Translate>,
+    body: <Translate id="homepage.link.quickstart.body">在一个任务上运行内置 style 或自定义 Program。</Translate>,
   },
   {
     to: '/docs/guides/write-compaction',
     title: <Translate id="homepage.link.compaction.title">编写 compaction</Translate>,
-    body: <Translate id="homepage.link.compaction.body">一个 Rewrite 函数，放进 view 或 remember。</Translate>,
+    body: <Translate id="homepage.link.compaction.body">一个 Rewrite 函数，传给 session.view 或 session.remember。</Translate>,
   },
   {
     to: '/docs/changing-the-loop',
@@ -54,16 +131,16 @@ const LINKS: {to: string; title: ReactNode; body: ReactNode}[] = [
   },
 ];
 
-function Styles(): ReactNode {
+function Examples(): ReactNode {
   const [active, setActive] = useState(0);
-  const tab = STYLES[active];
+  const tab = EXAMPLES[active];
   return (
     <div className={styles.showcase}>
       <div
         className={styles.tabs}
         role="tablist"
-        aria-label={translate({id: 'homepage.tabs.label', message: '内置 style'})}>
-        {STYLES.map((s, i) => (
+        aria-label={translate({id: 'homepage.tabs.label', message: '循环示例'})}>
+        {EXAMPLES.map((s, i) => (
           <button
             key={s.id}
             type="button"
@@ -87,7 +164,7 @@ export default function Home(): ReactNode {
       title={translate({id: 'homepage.meta.title', message: '把 agent loop 写成程序'})}
       description={translate({
         id: 'homepage.meta.description',
-        message: '用几行 TypeScript 组合出 Codex、Claude Code、SWE-agent 式的 agent，并在相同条件下比较。',
+        message: '用直白的 TypeScript 写出显式 agent loop 与上下文压缩策略，并在相同条件下比较。',
       })}>
       <main className={styles.home}>
         <header className={styles.hero}>
@@ -95,7 +172,7 @@ export default function Home(): ReactNode {
             <Translate id="homepage.hero.title" values={{br: <br />}}>{'把 agent loop{br}写成程序'}</Translate>
           </Heading>
           <p className={styles.lede}>
-            <Translate id="homepage.hero.lede">用几行 TypeScript 组合出 Codex、Claude Code、SWE-agent 式的 agent，并在相同条件下比较。</Translate>
+            <Translate id="homepage.hero.lede">用直白的 TypeScript 写出显式 agent loop 与上下文压缩策略，并在相同条件下比较。</Translate>
           </p>
           <div className={styles.ctas}>
             <Link className={clsx(styles.button, styles.buttonPrimary)} to="/docs/intro">
@@ -105,7 +182,7 @@ export default function Home(): ReactNode {
               GitHub
             </Link>
           </div>
-          <Styles />
+          <Examples />
         </header>
         <section className={styles.links}>
           {LINKS.map((l) => (

@@ -2,14 +2,23 @@
   "homepage.cta.start": {
     "message": "Get started"
   },
+  "homepage.example.minimal": {
+    "message": "Minimal explicit loop: query the model, execute tools, and stop when no tools are called."
+  },
+  "homepage.example.remember": {
+    "message": "Persistently compact history after nonterminal turns with session.remember, and recover on overflow with the same rewrite."
+  },
+  "homepage.example.view": {
+    "message": "Mask old tool outputs with session.view: only the model's context changes while history stays intact."
+  },
   "homepage.hero.lede": {
-    "message": "Compose Codex-, Claude Code- and SWE-agent-style agents in a few lines of TypeScript, and compare them under the same conditions."
+    "message": "Write explicit agent loops and context compaction in plain TypeScript, and compare them under the same conditions."
   },
   "homepage.hero.title": {
     "message": "Write the agent loop{br}as a program"
   },
   "homepage.link.compaction.body": {
-    "message": "One Rewrite function, in view or remember."
+    "message": "One Rewrite function, passed to session.view or session.remember."
   },
   "homepage.link.compaction.title": {
     "message": "Write a compaction"
@@ -21,27 +30,18 @@
     "message": "Change the loop"
   },
   "homepage.link.quickstart.body": {
-    "message": "Run a built-in style on a task."
+    "message": "Run a built-in style or your own Program on a task."
   },
   "homepage.link.quickstart.title": {
     "message": "Quickstart"
   },
   "homepage.meta.description": {
-    "message": "Compose Codex-, Claude Code- and SWE-agent-style agents in a few lines of TypeScript, and compare them under the same conditions."
+    "message": "Write explicit agent loops and context compaction in plain TypeScript, and compare them under the same conditions."
   },
   "homepage.meta.title": {
     "message": "Write the agent loop as a program"
   },
-  "homepage.style.codex": {
-    "message": "Summarize history at 90% of the window."
-  },
-  "homepage.style.planExecute": {
-    "message": "Keep the plan in view; mask old outputs."
-  },
-  "homepage.style.sweAgent": {
-    "message": "Show only the last 5 tool outputs."
-  },
   "homepage.tabs.label": {
-    "message": "Built-in styles"
+    "message": "Loop examples"
   }
 }

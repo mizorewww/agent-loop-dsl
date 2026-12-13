@@ -2,39 +2,46 @@
 id: intro
 slug: /intro
 title: 简介
-description: 用小型、可组合的 TypeScript 函数表达、组合与评测编程 agent loop 和 context compaction。
+description: 用普通 TypeScript 读写编程 agent 循环。
 ---
 
-`agent-loop-dsl` 是一个基于 [`pi-sdk`](https://github.com/earendil-works/pi) 的 TypeScript 工具库，用来把编程 agent 的 loop 与 context compaction 策略写成小型、可组合的函数。
+从一次模型调用到下一次之间，编程 agent 到底做了什么？在 `agent-loop-dsl` 里，读完这一段 TypeScript 循环就能看明白：
 
-只需几行代码，就能把一个常见的编程 harness（如 Pi、Codex、Claude Code、Gemini CLI 或 SWE-agent）表达为一个 **style**：
+```ts title="my-loop.ts"
+import { start, toolCalls, type Program } from "./src/dsl";
 
-```ts title="my-style.ts"
-import { agent, codexCompact, maskObservations } from "./src/dsl";
+const main: Program = async (task, run) => {
+  const session = start(task, run);
+  let history = [session.task];
 
-export default agent({
-  view: maskObservations({ keepLast: 5 }),
-  remember: codexCompact({ threshold: 0.9 }),
-});
+  for (let turn = 1; ; turn++) {
+    const reply = await session.query(history);
+    if (session.isOverflow(reply)) {
+      const smaller = await session.recover(history, turn);
+      if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
+      history = smaller;
+      continue;
+    }
+
+    const results = await session.execute(reply, history, turn);
+    history = [...history, reply, ...results];
+    if (toolCalls(reply).length === 0) {
+      return { messages: history, turns: turn, reason: "completed" };
+    }
+  }
+};
+
+export default main;
 ```
 
-通过命令行工具 `dslh` 即可直接运行内置 style 或自定义 TypeScript 文件：
+在仓库根目录运行：
 
 ```bash
-dslh --program my-style.ts --instruction task.md --cwd ./repo --log runs/demo
+bun src/cli.ts --program my-loop.ts --model glm-5.3-flash --instruction task.md --cwd ./repo --log runs/demo
 ```
 
-## 为什么需要 `agent-loop-dsl`
+正常一轮里，`query` 向模型要回复，`execute` 执行其中的工具调用，再把两者追加到 `history`。即使最后一轮回复只含文本，也会经过 `execute`，好让这一轮被记录下来。当 `toolCalls(reply).length === 0` 时返回 `"completed"`，这只说明模型不再请求工具，不代表测试已经通过。与 mini-swe-agent 靠终端里的显式提交指令结束不同，这里以模型不再调用工具作为停止信号。
 
-- **受控比较不同 harness**：所有 style 共用同一个模型客户端、同一份 system prompt 和同一组编程工具（`bash`、`read`、`edit`、`write`），从而单独隔离出 loop 结构与 compaction 策略的影响。
-- **可组合的 loop 组件**：compaction、停止条件、工具暴露模式（`direct` 或 `codemode`）以及子 agent 调用都是普通 TypeScript 函数，可以直接串联或嵌套。
-- **受控且可回放的执行边界**：程序只能通过宿主侧受控的 `io` 接口访问外部世界，所有运行天然具备 fuel 上限、结构化日志（`events.jsonl`、`summary.json`）以及确定性离线回放能力。
+只有当模型服务报告输入超过上下文窗口时，才进入 `recover` 尝试缩小 `history` 后重试；缩不小就以 `"context_overflow"` 结束。若不需要自定义分支，也可以选用快捷写法 `agent(spec)`。
 
-## 接下来读什么
-
-- **[快速开始](./quickstart)**：安装依赖、配置 API 密钥，在本地小任务上跑通 `dslh --style pi`，并查看生成的日志。
-- **[基础概念](./foundations)**：如果你刚开始接触编程 agent，可以先了解 agent loop、context window 与 compaction 的基本原理。
-- **[编写自定义 Compaction](./guides/write-compaction)**：用 `defineCompaction`、token 触发器与运行时契约编写自己的 compaction step。
-- **[改写 Loop](./changing-the-loop)**：替换单个 loop 角色（`think`、`stop`），或直接编写调度子 agent 的多阶段 `Program`。
-- **[内置 Style](./styles)**：对比九种内置 harness style（`pi`、`codex`、`claude-code`、`swe-agent`、`swe-agent-bounded`、`gemini-cli`、`plan-execute`、`pi-codemode`、`swe-agent-codemode`）。
-- **[API 参考](./reference/agent-and-core)**：查阅 `agent()` 配置项、内置 step 参数、`dslh` 命令行标志与日志字段说明。
+接下来可以去[快速开始](./quickstart)跑一个小任务，在[改写 Loop](./changing-the-loop)里修改流程和历史，查看 11 种[内置 Style](./styles)，或查阅[API 参考](./reference/agent-and-core)。

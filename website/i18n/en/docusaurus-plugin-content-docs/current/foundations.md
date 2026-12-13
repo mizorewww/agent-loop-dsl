@@ -2,41 +2,46 @@
 id: foundations
 slug: /foundations
 title: Foundations
-description: A short primer on coding-agent loops, context windows, and context compaction.
+description: Trace a 4-turn coding task, distinguish context, history, and IO logs, and compact messages with ordinary variables.
 ---
 
-This page introduces the three background concepts behind `agent-loop-dsl`: the agent loop, the context window, and context compaction. If you already build LLM agents, skip ahead to [Quickstart](./quickstart) or [Choose and Combine Styles](./guides/choose-and-combine-styles).
+This page explains how a coding-agent loop runs in `agent-loop-dsl`. If you already know these basics, jump straight to [Quickstart](./quickstart).
 
-## The Agent Loop
+## A 4-Turn Coding Task
 
-A coding agent is a language model that calls tools (`bash`, `read`, `edit`, `write`) in a loop until a task is finished:
+A coding agent runs a language model in a loop with tools (`read`, `edit`, `bash`, `write`):
 
-```ts
-// Conceptual trace of a 4-turn coding run:
-// Turn 1: [user(task)] -> model calls read("src/app.ts") -> tool result appended
-// Turn 2: [..., reply1, result1] -> model calls edit("src/app.ts") -> tool result appended
-// Turn 3: [..., reply2, result2] -> model calls bash("bun test") -> tool result appended
-// Turn 4: [..., reply3, result3] -> model replies with summary and no tool calls -> stop
+```text
+Turn 1: request [user("Fix src/app.ts test")] -> reply1: read("src/app.ts") -> result1
+Turn 2: request [user, reply1, result1]       -> reply2: edit("src/app.ts") -> result2
+Turn 3: request [..., reply2, result2]        -> reply3: bash("bun test")   -> result3
+Turn 4: request [..., reply3, result3]        -> reply4: summary (no calls) -> stop
 ```
 
-On every turn, the harness sends the conversation history (`messages`) to the model, executes any requested tool calls, appends both the assistant reply and the tool results to `messages`, and repeats until its stop condition holds.
+Each request includes the current messages, system prompt and tool definitions. On a normal turn, `session.execute` runs the tools requested in `reply`. The loop then appends the reply and results together to `history`. A final text-only reply follows the same path with an empty results array.
 
-## Context Windows and Tokens
+## Context, History, and IO Logs
 
-Language models process text in **tokens** (roughly 3.5 to 4 characters of English text or code per token) up to a fixed **context window** (for example, `65_536` or `131_072` tokens).
+- **`history`**: the working message list carried across turns; each reply and tool result is immutably appended without mutating earlier arrays.
+- **`context`**: the message list sent for the current turn. The model's full input also includes the system prompt and tool definitions.
+- **IO log**: written only when `--record` is enabled. It records guarded `llm`, `tool`, `read`, and `script` calls rather than an unconditionally complete trace of every event.
 
-Every turn sends the entire active message list back to the model:
+## Context Windows and Compaction
 
-- File reads, test logs, and compiler tracebacks accumulate in `messages`. On multi-file tasks, tool outputs routinely account for over 80% of total prompt tokens.
-- Providers cache the unchanged prefix of `messages` across turns (`cacheRead`), charging a lower rate when earlier messages stay byte-identical.
-- Once `messages` plus the system prompt and tool declarations exceed the model's context window, the API rejects the request unless older history is shortened.
+Each model API enforces a fixed **context window** (token limit) shared by the system prompt, tool definitions, and `context`. File reads, command output, and errors pile up across turns; once a request exceeds that window, the API rejects it unless older messages are shortened:
 
-## Context Compaction
+- **Observation masking**: replace older tool outputs with a short placeholder while keeping assistant reasoning and recent results.
+- **Truncation**: drop the oldest turns at valid message boundaries while keeping the original user task.
+- **Summarization**: ask a model to condense older turns into a brief handoff summary.
 
-**Context compaction** is any transformation that shrinks or filters `messages` so the agent can keep working within its window budget. Production coding harnesses use three main mechanisms:
+Whether compaction affects only the current request or future turns too is just ordinary variable assignment:
 
-- **Observation masking**: Replace older tool outputs with a one-line placeholder (`Old environment output: (142 lines omitted)`) while keeping the assistant's reasoning and recent outputs intact.
-- **Truncation**: Drop the oldest turns at safe message boundaries while pinning the original user task at the top.
-- **Summarization**: Ask a model to condense older turns into a structured handoff summary, optionally re-attaching recent turns or active files.
+```ts
+// Current turn only: build a shorter context, leave history intact
+const context = await session.view(history, turn, mask);
 
-In `agent-loop-dsl`, all three mechanisms share a single function signature (`Rewrite`), and you choose whether a compaction filters only the current turn's prompt (`view`) or permanently rewrites stored history (`remember`). See [Concepts](./concepts) for how these two phases interact.
+// Future turns too: reassign history to the compacted list
+history = await session.remember(history, turn, compact);
+```
+
+See [Concepts](./concepts) for how these pieces fit together across a full run.

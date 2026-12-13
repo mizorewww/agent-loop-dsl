@@ -1,36 +1,71 @@
 # agent-loop-dsl
 
-A small TypeScript DSL for agent loops, built on [pi-sdk](https://github.com/earendil-works/pi). Context compaction is part of the loop. `dslh` is a single binary that runs one task with a chosen loop style (pi, Codex, Claude Code, SWE-agent, Gemini CLI, plan-execute, and codemode variants of pi and SWE-agent). It logs every model call, tool call and compaction.
+Write a coding agent as a TypeScript loop. The loop shows what the model sees, which tools run, what stays in history, and when to stop. `dslh` runs your loop or one of 11 built-in styles and logs the calls and compactions.
 
-## Idea
+Start with [the plain loop](src/styles/none.ts), then compare [masking old outputs](src/styles/swe-agent.ts) and [summarizing history](src/styles/pi.ts). The explicit control flow takes inspiration from [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent). [Pi](https://github.com/earendil-works/pi) provides model and tool support.
 
-An agent is a loop over five roles. Data moves between them explicitly:
+## Read one loop
 
-```ts
-for (let turn = 1; ; turn++) {
-  const context = await view(messages, ctx);       // what the model sees this turn
-  const reply   = await think(context, ctx);       // AssistantMessage
-  const results = await act(reply, ctx);           // ToolResultMessage[]
-  messages = [...messages, reply, ...results];     // the loop commits the turn itself
-  if (stop({ reply, results, messages, turn })) return { messages, turns: turn, reason: "completed" };
-  messages = await remember(messages, ctx);        // never runs on the final turn
-}
-```
-
-That is `src/loop.ts`, plus one branch: a context overflow makes the loop compact instead of retrying.
-
-The core abstraction is a compaction, and it has a single type:
+An agent is a plain TypeScript `Program` with an explicit loop. From the repository root:
 
 ```ts
-type Rewrite = (msgs: AgentMessage[], ctx: Ctx) => AgentMessage[] | Promise<AgentMessage[]>;
+import { start, toolCalls, type Program } from "./src/dsl";
+
+const main: Program = async (task, run) => {
+  const session = start(task, run);
+  let history = [session.task];
+
+  for (let turn = 1; ; turn++) {
+    const reply = await session.query(history);
+    if (session.isOverflow(reply)) {
+      const smaller = await session.recover(history, turn);
+      if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
+      history = smaller;
+      continue;
+    }
+
+    const results = await session.execute(reply, history, turn);
+    history = [...history, reply, ...results];
+    if (toolCalls(reply).length === 0) {
+      return { messages: history, turns: turn, reason: "completed" };
+    }
+  }
+};
+
+export default main;
 ```
 
-Where you place a Rewrite decides what it does:
+Follow the normal path first. `query` asks the model for a reply. `execute` runs the requested tools and records a turn, even if the reply contains only text. The loop appends the reply and results to `history`. A reply with no tool calls ends the loop. To require passing tests, [check them before returning](website/i18n/en/docusaurus-plugin-content-docs/current/changing-the-loop.md).
 
-- **In `view`** it is a projection. The model sees the rewritten messages, but the transcript stays as it was. SWE-agent's observation masking works this way.
-- **In `remember`** it is destructive: `history_t = f(history_{t-1})`. The pi, Codex and Claude Code summaries work this way.
+When the provider reports an input overflow, the loop skips tool execution. `recover` allows at most two consecutive retries and only if the history shrinks. Here there is no compaction policy, so recovery normally returns `undefined`. Try `--bounded 0.8` to enable a fallback.
 
-The same Rewrite can go in either place. To create one, call `defineCompaction({ name, when, rewrite })`. The steps are written with a small vocabulary from `src/lib/compaction.ts`:
+## What should the model see next?
+
+`history` carries messages between turns. `context` is what you send on this turn. You can change either with a `Rewrite`.
+
+```ts
+type Rewrite = (msgs: Messages, ctx: Ctx) => Messages | Promise<Messages>;
+```
+
+**Change just this request.** In [swe-agent](src/styles/swe-agent.ts), `maskObservations` replaces older tool results with short placeholders. Use the same `context` for the model and tools, then append to the original `history`.
+
+```ts
+const context = await session.view(history, turn, mask);
+const reply = await session.query(context);
+// Handle overflow as above.
+const results = await session.execute(reply, context, turn);
+history = [...history, reply, ...results];
+```
+
+**Change future requests too.** In [pi](src/styles/pi.ts), the loop gets a `compact` policy from `piCompact()`. After a turn that requests tools, the loop replaces its history.
+
+```ts
+history = await session.remember(history, turn, compact);
+```
+
+In the overflow branch, pass the same policy to `session.recover(history, turn, compact)`. To see both techniques in one program, read [plan-execute](src/styles/plan-execute.ts). It also calls `session.ask` once before the loop to get a plan.
+
+The same `Rewrite` can go in either place. To create one, call `defineCompaction({ name, when, rewrite })`. The steps are written with a small vocabulary from `src/lib/compaction.ts`:
 
 - `tokens` and `overWindow`
 - `splitByTokens` and `keepLastTokens`
@@ -49,32 +84,34 @@ The thrash check applies only to compactions with a token `trigger`: pi, codex, 
 
 A violation emits a `compaction-violation` event and changes nothing. Faithful styles keep their native behavior, so their violations are findings.
 
-`bounded(r, { limit })` (`steps/compaction/bounded.ts`) is opt-in. When `r` compacts to more than `limit` (a fraction of the window, or tokens), it applies a deterministic fallback. "Compacts" means `r` changed the messages, a `defineCompaction` inside it fired, `r` threw, or the context overflowed. The fallback keeps the run's task (pinned even after an earlier summary replaced it), a note, and the newest messages that fit. If not even the newest turn fits, that turn is kept with its tool outputs cut to fit.
+`bounded(r, { limit })` checks the result when `r` attempts compaction, throws a recoverable error, or handles overflow. A raw rewrite without `defineCompaction` also counts if it returns a different array. On an ordinary turn below the trigger, the policy stays idle.
 
-Proposition: if messages([task, note]) + overhead ≤ limit, then every compaction through `bounded(r)` yields messages(out) + overhead ≤ limit, for any `r`, including failing or throwing ones. Tokens are pi's estimate, and the bound covers only turns where `r` compacts. When messages([task, note]) + overhead > limit, the fallback event says `exceeded: true`. The fallback starts from `r`'s input, not its over-limit output, so it keeps the newest real turns. It runs only when a `defineCompaction` inside `r` fired, `r` threw, or the context overflowed. A raw `r` without any `defineCompaction` also triggers it by changing the messages. A non-compaction step in the same chain, such as plan-execute's error nudge, never does.
+If the result exceeds the limit, the default fallback rebuilds from the original input. It keeps the pinned task, a note, and as much recent history as fits. If the task, note and overhead alone exceed the estimate, the event reports `exceeded: true`. See [bounded](website/i18n/en/docusaurus-plugin-content-docs/current/guides/bounded.md) for the exact conditions.
 
-`--bounded <limit>` wraps any style's `remember` this way. A style with no `remember` step, such as swe-agent, is unaffected.
+`--bounded <limit>` wraps `session.remember` and `session.recover` through `run.remember`. It also wraps the `remember` step of `agent(spec)`. The `none` and `swe-agent` loops only use this fallback on overflow.
 
 LLM summaries take an optional `maxTokens` (`summarize`, `askInContext`, and the codex, claude-code and gemini steps). The cap applies to the visible text. When the world reasons (a reasoning model and `--thinking` other than `off`), the request allows maxTokens + 32768 output tokens, clamped to the model's `maxTokens`, because reasoning and answer share `max_tokens` on OpenAI-compatible APIs. pi's own `compact()` uses its own limits.
 
-`agent(spec)` has coding-agent defaults: a system prompt, `llm`, pi tool execution, and stop-when-no-tool-calls. So a style states only what differs from those defaults:
+### Optional shortcut: `agent(spec)`
+
+When you do not need custom branches and only want the standard loop with coding-agent defaults (system prompt, `llm`, pi tool execution, stop when no tool calls, overflow recovery), `agent(spec)` is available as an optional shortcut:
 
 ```ts
-// src/styles/codex.ts
+import { agent, codexCompact } from "./src/dsl";
+
 export default agent({ remember: codexCompact({ threshold: 0.9 }) });
 ```
 
-- Roles take arrays, for example `view: [maskObservations({ keepLast: 8 }), showPlan(() => plan)]`.
-- `agent(() => spec)` keeps per-run state in closures (see `styles/plan-execute.ts`).
-- `agent()` returns a `Program = (task, { io, window?, tools?, remember?, signal? }) => Promise<Result>`. `tools` overrides the style's tool exposure (`--tools`), and `remember` wraps its remember step (`--bounded`). Programs compose: a program can call another program with the same `io`.
+- `init`, `view` and `remember` accept arrays, for example `view: [maskObservations({ keepLast: 8 }), showPlan(() => plan)]`.
+- `agent(() => spec)` keeps per-run state in closures.
+- Both `start`-based loops and `agent()` return a `Program = (task, run) => Promise<Result>` where `run` is `{ io, window?, tools?, remember?, signal? }`. `tools` overrides tool exposure (`--tools`), and `remember` wraps compaction (`--bounded`). Programs compose: a program can call another program with the same `run`.
 
 ### Tool exposure and code mode
 
-`tools` on the spec decides how the world's tools reach the model. It is not a loop role. It sets which tools `llm` declares and which tool calls the program runs itself:
+`tools` (passed to `start(task, run, { tools })`, `agent({ tools })`, or overridden with `--tools`) decides how the world's tools reach the model. It is not a loop role. It sets which tools `llm` declares and which tool calls the program runs itself:
 
 ```ts
-// src/styles/pi-codemode.ts
-export default agent({ tools: codemode({ mode: "only" }), remember: piCompact() });
+const session = start(task, run, { tools: codemode({ mode: "only" }) });
 ```
 
 - **`direct`** (default): read/bash/edit/write are declared and called directly.
@@ -93,17 +130,17 @@ pi-coding-agent's own codemode tool is not exported. `steps/tools/codemode.ts` t
 
 Differences from pi's codemode tool:
 - No `store`, `image`, `models`, or tool search.
-- There is no "Wall time" line, so results are deterministic.
+- Script output omits the "Wall time" line.
 - Over-long output is not spilled to a temp file.
 
-Safety comes from capabilities:
+### Guard and replay
 
-- A program reaches the world only through `io`: `llm`, `tool`, `readFile`, and `script` (a codemode script around its nested `tool` calls).
-- Every io call burns fuel, so every program terminates.
-- Every io call is recorded and can be replayed. A replay serves recorded results until the program diverges.
-- io calls emit typed `llm`/`tool`/`script`/`read` events, live and replayed alike, so a replay reports the same stats as the live run.
+`--program` loads trusted TypeScript into the host process. The built-in loops route external calls through `run.io`. The guard cannot intercept direct host API calls or stop an arbitrary CPU loop.
 
-pi-sdk does the actual work, all of it in `src/pi.ts` and the steps:
+- Each `llm`, `tool`, `readFile` and `script` call costs one unit of `--fuel`, including nested tool calls. `io.emit` is free.
+- `--record` saves calls and results. `--replay` reuses the matching prefix and switches to live execution on divergence. Replaying a tool result skips the tool itself, so it does not recreate file changes on disk.
+
+### Pi integration
 
 - **Models and auth:** pi-ai's built-in catalog, plus an `openai-compatible` provider made with `createProvider` for a configured endpoint model.
 - **Model calls:** `retryAssistantCall` handles retries, and `calculateCost` computes cost.
@@ -115,11 +152,13 @@ pi-sdk does the actual work, all of it in `src/pi.ts` and the steps:
 ## Layout
 
 ```
-src/core/       types (IO, Ctx, Rewrite, Program, Event) and run (fuel, record/replay, events, tally)
-src/loop.ts     the loop, nothing else
-src/agent.ts    agent(spec): defaults, arrays, closures
-src/steps/      one file per step: init/ view/ think/ act/ stop/ remember/, compaction/ (one file per Rewrite), tools/ (direct, codemode)
-src/styles/     one file per style, each a one-line config
+src/dsl.ts      public DSL entrypoint (start, toolCalls, agent, rewrites, toolsets, types)
+src/core/       types (IO, Ctx, Rewrite, Program, Event) and run guard (fuel, record/replay, events, tally)
+src/session.ts  per-run model, tool, and history operations used by explicit loops
+src/loop.ts     default loop used by agent(spec)
+src/agent.ts    optional agent(spec) shortcut: defaults, arrays, closures
+src/steps/      step building blocks, compaction/ (one file per Rewrite), tools/ (direct, codemode)
+src/styles/     the 11 built-in styles
 src/lib/        message helpers and the compaction vocabulary
 src/pi.ts       the world: models, retries, tools, readFile
 src/cli.ts      dslh
@@ -138,7 +177,7 @@ bun --env-file=.env src/cli.ts --style pi --model "$DSLH_MODEL" \
 ```
 
 ```
-dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|pi-codemode|swe-agent-codemode> | --program <file.ts>
+dslh --style <none|truncate|pi|codex|claude-code|swe-agent|swe-agent-bounded|gemini-cli|plan-execute|pi-codemode|swe-agent-codemode> | --program <file.ts>
      --instruction <file> --model <provider/id | endpoint model id> [--window <tokens>] [--fuel 3000]
      [--thinking off|…|max (default max)] [--tools direct|codemode-on|codemode-only (default: the style's)]
      [--bounded <limit>] [--log <dir>] [--cwd <dir>] [--timeout-ms N] [--record <file>] [--replay <file>]
@@ -165,11 +204,14 @@ dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|pi-codemode
   - `summary.json`: totals, including tokens, `peakContextTokens`, cost, compactions, view projections, `contracts`, and `codemode`. The `contracts` block holds violations by kind, bounded fallbacks, and the mean post-compaction size as a fraction of the window. The `codemode` block holds the counts of scripts and nested calls. It also holds `outputChars`, the text that entered the context, against `nestedResultChars`, the text that stayed in scripts.
   - `session/*.jsonl`: the pi session transcript
 
-A `--program` file can export `program(dsl)`, which receives the whole DSL. That way the compiled binary needs no imports:
+A `--program` file can default-export a `Program` directly (importing from `./src/dsl` when running from the repo root with `bun src/cli.ts`), or export `program(dsl)`, which receives the whole DSL so the compiled binary needs no imports:
 
 ```ts
-export const program = (d) => d.agent({ view: d.maskObservations({ keepLast: 3 }), remember: d.truncate({ threshold: 0.7 }) });
+export const program = (d: typeof import("./src/dsl")) =>
+  d.agent({ view: d.maskObservations({ keepLast: 3 }), remember: d.truncate({ threshold: 0.7 }) });
 ```
+
+(`program(d)` can equally return an explicit `async (task, run) => { ... }` loop using `d.start` and `d.toolCalls`.)
 
 Build standalone binaries with `bun run build` (native) or `bun run build:linux` (`dist/dslh-linux-{x64,arm64}`). Code mode works in them because of two build details, following pi-codemode's "Bundled Node and Bun hosts":
 - The QuickJS wasm is embedded with a `with { type: "file" }` import (`src/lib/sandbox.ts`).

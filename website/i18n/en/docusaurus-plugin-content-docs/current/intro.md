@@ -2,39 +2,46 @@
 id: intro
 slug: /intro
 title: Introduction
-description: Express, compose, and evaluate coding-agent loops and context compaction in TypeScript.
+description: Read and write coding-agent loops as plain TypeScript.
 ---
 
-`agent-loop-dsl` is a TypeScript toolkit built on [`pi-sdk`](https://github.com/earendil-works/pi) for expressing coding-agent loops and context compaction strategies as small, composable functions.
+What happens between one model call and the next? In `agent-loop-dsl`, you can answer that by reading one TypeScript loop:
 
-A coding-agent harness (such as Pi, Codex, Claude Code, Gemini CLI, or SWE-agent) takes only a few lines to express as a **style**:
+```ts title="my-loop.ts"
+import { start, toolCalls, type Program } from "./src/dsl";
 
-```ts title="my-style.ts"
-import { agent, codexCompact, maskObservations } from "./src/dsl";
+const main: Program = async (task, run) => {
+  const session = start(task, run);
+  let history = [session.task];
 
-export default agent({
-  view: maskObservations({ keepLast: 5 }),
-  remember: codexCompact({ threshold: 0.9 }),
-});
+  for (let turn = 1; ; turn++) {
+    const reply = await session.query(history);
+    if (session.isOverflow(reply)) {
+      const smaller = await session.recover(history, turn);
+      if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
+      history = smaller;
+      continue;
+    }
+
+    const results = await session.execute(reply, history, turn);
+    history = [...history, reply, ...results];
+    if (toolCalls(reply).length === 0) {
+      return { messages: history, turns: turn, reason: "completed" };
+    }
+  }
+};
+
+export default main;
 ```
 
-Run any built-in style or custom TypeScript file from the command line with `dslh`:
+Run it from the repository root:
 
 ```bash
-dslh --program my-style.ts --instruction task.md --cwd ./repo --log runs/demo
+bun src/cli.ts --program my-loop.ts --model glm-5.3-flash --instruction task.md --cwd ./repo --log runs/demo
 ```
 
-## Why `agent-loop-dsl` Exists
+On a normal turn, `query` gets a reply, `execute` runs its tool calls, and `history` grows by both. Even a final text-only reply passes through `execute` so that last turn is recorded. Stopping when `toolCalls(reply).length === 0` returns `"completed"`, which only means the model asked for no more tools—not that tests passed. Unlike mini-swe-agent, which ends on an explicit terminal submission, this loop stops on a reply with no tool calls.
 
-- **Controlled harness comparisons**: Every style shares the same model client, system prompt, and four coding tools (`bash`, `read`, `edit`, `write`), isolating the effect of loop structure and context compaction.
-- **Composable loop primitives**: Compactions, stop rules, tool modes (`direct` or `codemode`), and sub-agent loops are plain TypeScript functions that chain and nest without framework ceremony.
-- **Guarded, replayable execution**: Programs touch the outside world exclusively through a host-controlled `io` capability, giving every run fuel limits, structured telemetry (`events.jsonl`, `summary.json`), and deterministic offline replay.
+If the provider reports that the input exceeded the context window, `recover` tries to shrink `history` and retry, or stops with `"context_overflow"`. When you do not need custom branches, `agent(spec)` is an optional shortcut for the default loop.
 
-## Where to Next
-
-- **[Quickstart](./quickstart)**: Install dependencies, configure an API key, run `dslh --style pi` on a local task, and inspect the generated logs.
-- **[Foundations](./foundations)**: Review how coding-agent loops, context windows, and compaction work if you are new to agents.
-- **[Write Your Own Compaction](./guides/write-compaction)**: Build a custom compaction step with `defineCompaction`, token triggers, and runtime contracts.
-- **[Change the Loop](./changing-the-loop)**: Replace individual loop roles (`think`, `stop`) or write a multi-stage `Program` that delegates to sub-agents.
-- **[Built-in Styles](./styles)**: Compare the nine built-in harness styles (`pi`, `codex`, `claude-code`, `swe-agent`, `swe-agent-bounded`, `gemini-cli`, `plan-execute`, `pi-codemode`, `swe-agent-codemode`).
-- **[Reference](./reference/agent-and-core)**: Look up `agent()` options, step parameters, `dslh` CLI flags, and log schemas.
+Next: run a task in [Quickstart](./quickstart), edit control flow or history in [Change the Loop](./changing-the-loop), compare the 11 [Built-in Styles](./styles), or read the [API Reference](./reference/agent-and-core).

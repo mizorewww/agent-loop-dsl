@@ -2,10 +2,10 @@
 id: quickstart
 slug: /quickstart
 title: 快速开始
-description: 用 dslh 运行第一个编程 agent style，并查看事件与汇总日志。
+description: 用 dslh 运行第一个编程 agent style 与自定义 Program，并查看事件与汇总日志。
 ---
 
-本教程带你安装 `agent-loop-dsl`，在一个本地小任务上运行内置的 `pi` style，查看生成的 `events.jsonl` 和 `summary.json` 日志，并运行一份自定义的 TypeScript style 文件。
+本教程带你安装 `agent-loop-dsl`，在一个本地小任务上运行内置的 `pi` style，查看生成的 `events.jsonl` 和 `summary.json` 日志，再编写并运行一份自定义的 TypeScript `Program`。
 
 如果你还不熟悉 agent loop 或 context compaction，可以先阅读[基础概念](./foundations)。
 
@@ -79,7 +79,7 @@ printf 'Fix the bug in math.js so add(2, 3) returns 5. Verify with bun -e.\n' > 
 [dslh] exit=completed turns=4 llm=4 tools=3 compactions=0 violations=0/0(no-shrink/thrash)
 ```
 
-当模型返回的工具调用数为 `0`（`calls=0`）时，默认的 `noToolCalls` 停止条件生效，loop 以 `exit=completed` 结束并返回退出码 `0`。
+当模型返回的工具调用数为 `0`（`calls=0`）时，loop 以 `exit=completed` 结束并返回退出码 `0`。注意 `completed` 只表示模型不再请求工具，不代表任务结果已经自动验证通过；如需强制检查，可在自定义 `Program` 的退出分支中自行验证。
 
 ## 查看 `events.jsonl` 与 `summary.json`
 
@@ -155,11 +155,60 @@ printf 'Fix the bug in math.js so add(2, 3) returns 5. Verify with bun -e.\n' > 
 }
 ```
 
-## 运行自定义程序文件
+## 运行自定义 `Program`
 
-把 `--style` 换成 `--program` 即可加载你自己的 TypeScript 文件。若文件导出 `program(dsl)` 函数，`dslh` 会把整个 DSL 命名空间作为参数传入，因此编译后的单文件 `./dist/dslh` 无需任何外部依赖也能直接加载运行：
+把 `--style` 换成 `--program` 即可运行你自己写的 TypeScript 文件。在仓库根目录创建 `my-agent.ts`，用 `start` 写出显式循环，同时组合 `session.view`（遮盖旧输出）与 `session.remember` / `session.recover`（截断历史）：
 
 ```ts title="my-agent.ts"
+import { maskObservations, start, toolCalls, truncate, type Program } from "./src/dsl";
+
+const main: Program = async (task, run) => {
+  const session = start(task, run);
+  const mask = maskObservations({ keepLast: 3 });
+  const compact = truncate({ threshold: 0.7, target: 0.4 });
+  let history = [session.task];
+
+  for (let turn = 1; ; turn++) {
+    const context = await session.view(history, turn, mask);
+    const reply = await session.query(context);
+    if (session.isOverflow(reply)) {
+      const smaller = await session.recover(history, turn, compact);
+      if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
+      history = smaller;
+      continue;
+    }
+
+    const results = await session.execute(reply, context, turn);
+    history = [...history, reply, ...results];
+    if (toolCalls(reply).length === 0) {
+      return { messages: history, turns: turn, reason: "completed" };
+    }
+    history = await session.remember(history, turn, compact);
+  }
+};
+
+export default main;
+```
+
+- `session.view` 只把遮盖后的消息放进 `context`，交给 `session.query` 与 `session.execute`；新回复和工具结果始终追加到未遮盖的 `history`。
+- `session.execute` 会按实际模型输入 `context` 执行工具并记录这一轮，即便最后是纯文本回复也是如此；`toolCalls(reply).length === 0` 表示模型不再调用工具。
+- 非结束轮调用 `session.remember` 改写 `history`，溢出时调用 `session.recover`（最多连续重试 2 次；两者都会应用 CLI 的 `--bounded`）。
+
+在仓库根目录通过 `bun src/cli.ts` 运行（记得带上 `--model`）：
+
+```bash
+bun src/cli.ts \
+  --program my-agent.ts \
+  --model glm-5.3-flash \
+  --instruction /tmp/demo-task.md \
+  --cwd /tmp/demo-repo
+```
+
+### 独立二进制与可选的 `agent(spec)` 简写
+
+如果你想把自定义文件交给编译后的单文件 `./dist/dslh` 运行（不依赖外部导入），可以改用 `export const program = (d) => ...`：`dslh` 会把整个 DSL 命名空间作为参数 `d` 传入（既可以返回使用 `d.start` 的显式循环，也可以在不需要自定义分支时使用可选的 `d.agent(spec)` 简写）：
+
+```ts title="my-shortcut.ts"
 import type * as DSL from "./src/dsl";
 
 export const program = (d: typeof DSL) =>
@@ -170,11 +219,15 @@ export const program = (d: typeof DSL) =>
 ```
 
 ```bash
-./dist/dslh --program my-agent.ts --instruction /tmp/demo-task.md --cwd /tmp/demo-repo
+./dist/dslh \
+  --program my-shortcut.ts \
+  --model glm-5.3-flash \
+  --instruction /tmp/demo-task.md \
+  --cwd /tmp/demo-repo
 ```
 
 ## 下一步
 
-- **[选择与组合 Style](./guides/choose-and-combine-styles)**：串联 `view` 投影与 `remember` compaction，并调整各 step 的参数。
-- **[编写自定义 Compaction](./guides/write-compaction)**：在 30 分钟内用 `defineCompaction` 写出自己的 compaction step。
+- **[选择与组合 Style](./guides/choose-and-combine-styles)**：组合 `session.view` 投影与 `session.remember` 压缩，并调整各 rewrite 的参数。
+- **[编写自定义 Compaction](./guides/write-compaction)**：在 30 分钟内用 `defineCompaction` 写出自己的 compaction `Rewrite`。
 - **[命令行、事件与日志参考](./reference/cli-and-logs)**：查阅全部 `dslh` 参数、退出码与 `summary.json` 字段定义。

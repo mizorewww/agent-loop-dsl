@@ -2,41 +2,46 @@
 id: foundations
 slug: /foundations
 title: 基础概念
-description: 简明介绍编程 agent loop、context window 与 context compaction。
+description: 通过 4 轮编程任务理解 agent loop、context、history 与 IO 日志，并用普通变量赋值完成上下文压缩。
 ---
 
-本页简要介绍 `agent-loop-dsl` 涉及的三个基础背景概念：agent loop、context window 与 context compaction。如果你已经熟悉编程 agent 的工作原理，可以直接跳到[快速开始](./quickstart)或[选择与组合 Style](./guides/choose-and-combine-styles)。
+本页简要介绍 `agent-loop-dsl` 中编程 agent loop 的基本运行方式。如果你已经熟悉这些内容，可以直接看[快速开始](./quickstart)。
 
-## Agent Loop
+## 一次 4 轮编程任务
 
-编程 agent 是语言模型在 loop 中反复调用外部工具（`bash`、`read`、`edit`、`write`）直到完成任务的过程：
+编程 agent 是语言模型在循环中调用工具（`read`、`edit`、`bash`、`write`）完成任务的过程：
 
-```ts
-// 一次 4 轮编程任务的执行轨迹：
-// Turn 1: [user(task)] -> 模型调用 read("src/app.ts") -> 追加工具返回结果
-// Turn 2: [..., reply1, result1] -> 模型调用 edit("src/app.ts") -> 追加工具返回结果
-// Turn 3: [..., reply2, result2] -> 模型调用 bash("bun test") -> 追加工具返回结果
-// Turn 4: [..., reply3, result3] -> 模型给出总结且不再调用工具 -> loop 结束
+```text
+Turn 1: 请求 [user("修复 src/app.ts 测试")] -> reply1: read("src/app.ts") -> result1
+Turn 2: 请求 [user, reply1, result1]        -> reply2: edit("src/app.ts") -> result2
+Turn 3: 请求 [..., reply2, result2]         -> reply3: bash("bun test")   -> result3
+Turn 4: 请求 [..., reply3, result3]         -> reply4: 总结（无工具调用） -> stop
 ```
 
-在每一轮（turn）中，harness 把当前消息列表 `messages` 发送给模型，执行模型请求的工具调用，再把模型回复与工具输出一并追加回 `messages`，循环往复直到满足停止条件。
+每次请求都带上当前消息、系统提示和工具定义。正常一轮里，`session.execute` 先执行 `reply` 请求的工具，循环再把回复和工具结果一起追加到 `history`。最后一轮即使只有文字回复，也走同一条路径，此时工具结果是空数组。
 
-## Context Window 与 Token
+## Context、History 与 IO 日志
 
-语言模型以 **token** 为单位处理文本（英文与代码通常约 3.5 到 4 个字符折合 1 个 token），每次请求受限于固定的 **context window** 上限（例如 `65_536` 或 `131_072` token）。
+- **`history`**：跨轮次延续的工作消息列表；每轮的 `reply` 与工具结果都会以不可变方式追加进去，不改动旧列表。
+- **`context`**：这一轮实际放进模型请求的消息列表。完整的模型输入还包括 system prompt 和工具定义。
+- **IO 日志**：仅在开启 `--record` 时记录。它记录受保护的 `llm`、`tool`、`read`、`script` 调用，并不保证无条件覆盖所有事件。
 
-由于模型本身无状态，每一轮都需要把当前保留的历史消息重新发给服务端：
+## Context Window 与压缩
 
-- 读取的文件内容、测试日志与报错堆栈会不断堆积在 `messages` 中。在跨文件编程任务里，工具输出往往占总输入 token 的 80% 以上。
-- 当 `messages` 的前缀在相邻轮次间保持完全一致时，模型服务商可以直接复用提示词缓存前缀（`cacheRead`），大幅降低推理延迟与计费单价。
-- 一旦 `messages` 加上 system prompt 与工具声明超过模型的 context window，服务端就会拒绝请求，除非提前缩短旧历史。
+模型 API 对每次请求都有固定的 **context window**（token 上限），由 system prompt、工具定义和 `context` 共同占用。随着轮次增加，文件内容、命令输出和报错日志会越积越多；请求超出上限时，API 会直接拒绝，因此需要缩短较早的消息：
 
-## Context Compaction
+- **观测遮盖（Observation Masking）**：把较早轮次的工具输出换成简短占位符，保留模型推理与最近几轮结果。
+- **截断（Truncation）**：在合法的消息边界处丢弃最早的若干轮，保留原始用户任务。
+- **模型摘要（Summarization）**：让模型把较早轮次总结成简短的交接摘要。
 
-**Context compaction** 是对 `messages` 进行筛选、遮盖、截断或摘要，使 agent 能在有限窗口内持续推进长任务的机制。主流编程 harness 通常采用三类做法：
+压缩是只影响本轮，还是同时改写后续轮次，区别就是普通的变量赋值：
 
-- **观测遮盖（Observation Masking）**：将较早轮次的工具输出替换为单行占位说明（如 `Old environment output: (142 lines omitted)`），保留模型的推理过程与最近几轮的完整输出。
-- **截断（Truncation）**：在合法的消息边界处丢弃最早的若干轮对话，同时在顶部固定保留原始用户任务。
-- **模型摘要（Summarization）**：调用语言模型将较早的历史归纳为结构化交接摘要，必要时再附上最近几轮对话或刚编辑过的文件内容。
+```ts
+// 仅影响本轮：生成更短的 context，保持 history 不变
+const context = await session.view(history, turn, mask);
 
-在 `agent-loop-dsl` 中，这三类操作都具有完全相同的函数类型 `Rewrite`。你可以把同一个 `Rewrite` 放进 `view`（仅对当轮模型请求做临时投影），也可以放进 `remember`（永久改写已保存的历史）。两者的区别详见[核心概念](./concepts)。
+// 同时影响后续轮次：重新给 history 赋值
+history = await session.remember(history, turn, compact);
+```
+
+更多细节见[核心概念](./concepts)。

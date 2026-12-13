@@ -2,10 +2,10 @@
 id: quickstart
 slug: /quickstart
 title: Quickstart
-description: Run your first coding-agent style with dslh and inspect its event and summary logs.
+description: Run your first coding-agent style and custom Program with dslh and inspect its event and summary logs.
 ---
 
-In this tutorial, you will install `agent-loop-dsl`, run the built-in `pi` style on a tiny local bug-fix task, inspect the event and summary logs, and run a custom TypeScript style file.
+In this tutorial, you will install `agent-loop-dsl`, run the built-in `pi` style on a tiny local bug-fix task, inspect the event and summary logs, and write and run a custom TypeScript `Program`.
 
 If you are new to agent loops or context compaction, you can optionally read [Foundations](./foundations) first.
 
@@ -79,7 +79,7 @@ Run `./dist/dslh` (or `bun src/cli.ts`) with `--style pi`:
 [dslh] exit=completed turns=4 llm=4 tools=3 compactions=0 violations=0/0(no-shrink/thrash)
 ```
 
-When the model replies with zero tool calls (`calls=0`), the default `noToolCalls` stop condition ends the loop with `exit=completed` and exit code `0`.
+When the model replies with zero tool calls (`calls=0`), the loop ends with `exit=completed` and exit code `0`. Note that `completed` only means the model stopped requesting tools, not that the fix was automatically verified — add your own check before returning in a custom `Program` if you require verification.
 
 ## Read `events.jsonl` and `summary.json`
 
@@ -155,11 +155,60 @@ Inspect `summary.json`:
 }
 ```
 
-## Run a Custom Program File
+## Run a Custom `Program`
 
-Instead of `--style`, pass `--program` to load your own TypeScript file. Exporting `program(dsl)` receives the entire DSL namespace as an argument, so even the compiled `./dist/dslh` binary can run your file with zero imports:
+Replace `--style` with `--program` to run your own TypeScript file. Create `my-agent.ts` at the repository root using `start` for an explicit loop that combines `session.view` (masking old outputs) with `session.remember` / `session.recover` (truncating history):
 
 ```ts title="my-agent.ts"
+import { maskObservations, start, toolCalls, truncate, type Program } from "./src/dsl";
+
+const main: Program = async (task, run) => {
+  const session = start(task, run);
+  const mask = maskObservations({ keepLast: 3 });
+  const compact = truncate({ threshold: 0.7, target: 0.4 });
+  let history = [session.task];
+
+  for (let turn = 1; ; turn++) {
+    const context = await session.view(history, turn, mask);
+    const reply = await session.query(context);
+    if (session.isOverflow(reply)) {
+      const smaller = await session.recover(history, turn, compact);
+      if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
+      history = smaller;
+      continue;
+    }
+
+    const results = await session.execute(reply, context, turn);
+    history = [...history, reply, ...results];
+    if (toolCalls(reply).length === 0) {
+      return { messages: history, turns: turn, reason: "completed" };
+    }
+    history = await session.remember(history, turn, compact);
+  }
+};
+
+export default main;
+```
+
+- `session.view` builds the masked `context` passed to `session.query` and `session.execute`, while replies and tool results are appended only to the unmasked `history`.
+- `session.execute` runs tools against `context` and records one turn even on a final text-only reply; `toolCalls(reply).length === 0` exits because the model requested no tools.
+- On nonterminal turns, `session.remember` compacts and replaces `history`; on overflow, `session.recover` tries the same rewrite (up to 2 consecutive retries, with CLI `--bounded` applied to both).
+
+Run it from the repository root with `bun src/cli.ts` (`--model` is required):
+
+```bash
+bun src/cli.ts \
+  --program my-agent.ts \
+  --model glm-5.3-flash \
+  --instruction /tmp/demo-task.md \
+  --cwd /tmp/demo-repo
+```
+
+### Standalone Binary and Optional `agent(spec)` Shortcut
+
+To run a custom file with the compiled standalone `./dist/dslh` binary (with zero imports), export `program(d)` instead. `dslh` passes the full DSL namespace as `d`, so you can return either an explicit `d.start` loop or, when you do not need custom branches, the optional `d.agent(spec)` shortcut:
+
+```ts title="my-shortcut.ts"
 import type * as DSL from "./src/dsl";
 
 export const program = (d: typeof DSL) =>
@@ -170,11 +219,15 @@ export const program = (d: typeof DSL) =>
 ```
 
 ```bash
-./dist/dslh --program my-agent.ts --instruction /tmp/demo-task.md --cwd /tmp/demo-repo
+./dist/dslh \
+  --program my-shortcut.ts \
+  --model glm-5.3-flash \
+  --instruction /tmp/demo-task.md \
+  --cwd /tmp/demo-repo
 ```
 
 ## Next Steps
 
-- **[Choose and Combine Styles](./guides/choose-and-combine-styles)**: Mix `view` projections with `remember` compactions and override step parameters.
-- **[Write Your Own Compaction](./guides/write-compaction)**: Author a custom compaction with `defineCompaction` in under 30 minutes.
+- **[Choose and Combine Styles](./guides/choose-and-combine-styles)**: Mix `session.view` projections with `session.remember` compactions and override rewrite parameters.
+- **[Write Your Own Compaction](./guides/write-compaction)**: Author a custom compaction `Rewrite` with `defineCompaction` in under 30 minutes.
 - **[CLI, Events, and Logs Reference](./reference/cli-and-logs)**: See every `dslh` flag, exit code, and `summary.json` field.

@@ -24,15 +24,15 @@ This page documents the experimental design used to compare compaction strategie
 
 Existing coding harnesses bundle different system prompts, tool implementations, retry loops, and context compactions together, making it impossible to tell whether a benchmark gap comes from compaction or from tool engineering.
 
-Our evaluation holds the substrate constant across every run:
+Our evaluation holds the model, prompt, and tools constant across every run and varies only the built-in `Program` (style) context policy:
 
-- **Benchmark**: [FrontierHarness Eval](https://frontierharness.org) `v1.1.0` (`62` terminal coding tasks executed in isolated Docker containers via Harbor).
+- **Benchmark**: [FrontierHarness Eval](https://frontierharness.org) `v1.1.0` (`62` terminal coding tasks run in per-trial Docker containers via Harbor).
 - **Model & reasoning**: `deepseek-v4.1-flash:1017` on Ollama Cloud's OpenAI-compatible API with `thinking: "max"` and `fuel: 3000`.
-- **Shared harness substrate**: Identical `CODING_AGENT` prompt and `pi-coding-agent` tools (`bash`, `read`, `edit`, `write`).
+- **Shared model, prompt, and tools**: Identical `CODING_AGENT` prompt and `pi-coding-agent` tools (`bash`, `read`, `edit`, `write`); alongside the six core styles, the repo also includes `none` (no compaction) and `truncate` (no-LLM truncation baseline).
 - **Window pairing**: Pairing `--window 65536` (`64K`, where multi-step tasks regularly cross compaction thresholds) with `--window 1048576` (`1M`, where compaction rarely triggers) isolates degradation and cost savings attributable to compaction.
 - **Metrics (`analysis/summarize.py`)**:
-  - **Scored vs infra trials**: A trial is *scored* when the verifier produces a reward, or when the agent itself fails (`NonZeroAgentExitCodeError`, `AgentTimeoutError`, `context_overflow`, `out_of_fuel`, counted as reward `0`). Trials failing due to Docker setup, verifier timeouts, or model API 5xx/`429`/network outages are classified as *infra* and excluded whenever a scored run exists.
-  - **Cost**: Computed from `events.jsonl` token totals at `deepseek-v4.1-flash` pricing (`$0.30` / 1M uncached input, `$0.006` / 1M cached input, `$1.20` / 1M output), separating main-loop LLM cost from compaction-summary LLM cost.
+  - **Scored vs infra trials**: A trial is *scored* when the verifier produces a reward, or when the agent itself fails (`NonZeroAgentExitCodeError` after starting, `AgentTimeoutError`, context/output length errors, `context_overflow`, `out_of_fuel`, counted as reward `0` when no reward exists). Trials failing due to Docker setup, verifier timeout or missing reward, agent never starting (no `summary.json` and 0 `llm` events), or model API 5xx/`429`/network outages are classified as *infra* and excluded whenever a scored run exists.
+  - **Cost**: Uses per-call logged cost from `events.jsonl` (or recomputes via `--price-*` / `DSLH_MODEL_PRICE_*` at `deepseek-v4.1-flash` pricing: `$0.30` / 1M uncached input, `$0.006` / 1M cached input, `$1.20` / 1M output), separating main-loop LLM cost from tool-free summary `llm` calls immediately preceding non-`view` `compaction` events.
   - **Contract health**: `no-shrink` and `thrash` violation counts, `boundedFallbacks`, and `meanPostFraction`.
 
 ## Preliminary Findings from Smoke Runs

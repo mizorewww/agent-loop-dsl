@@ -8,7 +8,7 @@ description: Reference for dslh CLI flags, exit codes, environment variables, ev
 `dslh` (`src/cli.ts`, compiled to `dist/dslh`) runs a built-in style or custom TypeScript `Program` on a single task instruction:
 
 ```bash
-dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|swe-agent-bounded|pi-codemode|swe-agent-codemode> | --program <file.ts>
+dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|swe-agent-bounded|none|truncate|pi-codemode|swe-agent-codemode> | --program <file.ts>
      --instruction <file> --model <provider/id | endpoint model id> [--window <tokens>] [--fuel 3000]
      [--thinking off|minimal|low|medium|high|xhigh|max] [--tools direct|codemode-on|codemode-only]
      [--bounded <limit>] [--log <dir>] [--cwd <dir>] [--timeout-ms N]
@@ -21,20 +21,20 @@ dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|swe-agent-b
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `--style <name>` | required (or `--program`) | Built-in style name from `styles` (`pi`, `codex`, `claude-code`, `swe-agent`, `swe-agent-bounded`, `gemini-cli`, `plan-execute`, `pi-codemode`, `swe-agent-codemode`). |
-| `--program <file.ts>` | required (or `--style`) | Path to a TypeScript module exporting `program(dsl): Program` or `default: Program`. |
+| `--style <name>` | required (or `--program`) | Built-in style name from `styles` (`pi`, `codex`, `claude-code`, `swe-agent`, `gemini-cli`, `plan-execute`, `swe-agent-bounded`, `none`, `truncate`, `pi-codemode`, `swe-agent-codemode`). |
+| `--program <file.ts>` | required (or `--style`) | Path to a TypeScript module exporting `program(dsl): Program` (checked first) or `default: Program`. Loaded via dynamic `import()` as **trusted host code** (not sandboxed). |
 | `--instruction <file>` | required | File containing the task prompt string. |
 | `--model <spec>` | required | `<provider>/<id>` resolves from `pi-ai`'s built-in catalog; any other ID is a model on the OpenAI-compatible endpoint (see "Endpoint Model Configuration" below). |
-| `--window <N>` | the model's context window | Context window size in tokens (`ctx.window`) passed to compaction triggers and `bounded()`. |
-| `--fuel <N>` | `3000` | Maximum `io` calls (`llm`, `tool`, `readFile`, `script`, and nested tool calls) allowed before throwing `OutOfFuel`. |
+| `--window <N>` | the model's context window | Target context window in tokens passed via `run.window` (used by compaction triggers and `bounded()`). |
+| `--fuel <N>` | `3000` | Maximum metered `run.io` calls in `guard()` (`llm`, `tool`, `readFile`, `script`, and nested `tool` calls; `io.emit` is free) before throwing `OutOfFuel`. Does not stop pure JS loops or calls outside `run.io`. |
 | `--thinking <level>` | `max` | Reasoning effort applied to all model calls: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. |
-| `--tools <mode>` | style's own (`direct`) | Overrides `AgentSpec.tools`: `direct`, `codemode-on`, or `codemode-only`. |
-| `--bounded <limit>` | unset | Wraps the program's `remember` phase in `bounded(r, { limit })`. Positive number: `<= 1` is a fraction of `--window`, `> 1` is tokens. |
+| `--tools <mode>` | style's own (`direct`) | Passes `run.tools` (`direct`, `codemode-on`, or `codemode-only`). Applied automatically by `agent()`; custom `Program`s read `run.tools` if desired. |
+| `--bounded <limit>` | unset | Passes `run.remember = (r) => bounded(r, { limit })`. Applied automatically by `agent()`; custom `Program`s read `run.remember` if desired. Positive number: `<= 1` is a fraction of `--window`, `> 1` is tokens. |
 | `--log <dir>` | unset | Directory where `events.jsonl`, `summary.json`, and `session/*.jsonl` are written. |
 | `--cwd <dir>` | `process.cwd()` | Working directory for `bash`, `read`, `edit`, and `write`. |
 | `--timeout-ms <N>` | unset | Per-request HTTP timeout in milliseconds for model calls. |
-| `--record <file>` | unset | Writes the run's `IOLog` JSON array to `<file>` on exit. |
-| `--replay <file>` | unset | Reads an `IOLog` JSON array from `<file>` and replays matching prefix calls before going live. |
+| `--record <file>` | unset | Writes the run's `IOLog` JSON array to `<file>` in `finally` before exit. |
+| `--replay <file>` | unset | Reads an `IOLog` JSON array and replays the matching finished prefix before switching permanently to live calls (does not reproduce earlier file side effects; not an isolation boundary). |
 | `--help` | `false` | Prints usage text to `stderr` and exits with code `0`. |
 
 ## Endpoint Model Configuration
@@ -61,11 +61,26 @@ A `--model` that is not in `pi-ai`'s catalog becomes a model of an `openai-compa
 
 | Exit code | `summary.json` `exit` | Meaning |
 | :--- | :--- | :--- |
-| `0` | `"completed"` or `"context_overflow"` | `Program` returned normally (`loop()` stopped via `stop`, or overflow recovery gave up cleanly). |
-| `1` | `"error"` | Unhandled model, tool, or program error. |
-| `2` | `"out_of_fuel"` | `guard()` exhausted `--fuel` and threw `OutOfFuel`. |
-| `64` | (not written) | Invalid or missing CLI arguments. |
-| `130` | `"aborted"` | Interrupted by `SIGINT` or `SIGTERM`. |
+| `0` | `"completed"` or `"context_overflow"` | `Program` returned a `Result` (e.g. `stop` returned `true`, or `loop()` overflow recovery gave up cleanly). |
+| `1` | `"error"` | Uncaught error (including unknown `--style`, missing endpoint settings, or model/tool/program errors). |
+| `2` | `"out_of_fuel"` | `OutOfFuel` escaped `Program` after `guard()` exhausted `--fuel`. |
+| `64` | (not written) | Missing required flags or invalid `--thinking`/`--tools`/`--bounded` value. |
+| `130` | `"aborted"` | Interrupted by `SIGINT` or `SIGTERM` and exited via abort error. |
+
+## History, Model Input, Recorded IO, Stopping, and Stats
+
+When reading logs or writing a custom `Program`, keep these five concepts separate:
+
+- **History (`messages`)**: The conversation array your `Program` keeps in memory and returns in `Result.messages`. Each turn appends `reply` and tool results; only `remember` (or explicit reassignment in your code) rewrites it. `summary.json`'s `finalContextTokens` measures `tokens(result.messages)`.
+- **Model input (`LLMRequest`)**: The `{ system, messages, tools, options }` sent to one `io.llm` call. In `loop()`, `view` builds a temporary `context` per turn without changing history; summarization helpers (`summarize`, `askInContext`, `piCompact`, `geminiCompact`) send their own separate `LLMRequest`s.
+- **Recorded IO (`IOLog`)**: The flat list of `run.io` boundary calls written by `--record` (`llm`, `tool`, `read`, `script`, and nested `tool`). It does not record in-memory history rewrites, `io.emit` events, or disk side effects.
+- **Stopping (`stop`)**: An explicit `Program` stops whenever it returns `{ messages, turns, reason }`. In `loop()` (used by `agent()`), each turn runs tools, appends `reply` + `results`, emits `turn`, and calls `stop({ reply, results, messages, turn })` (default `noToolCalls`: `toolCalls(reply).length === 0`); if `true`, `loop()` returns `"completed"` before running `remember`. On a real context-window overflow, `loop()` skips tools, runs `remember(..., { ...ctx, overflow: true })`, and returns `"context_overflow"` if consecutive overflows exceed 2 or `messageTokens` did not shrink.
+- **Stats (`tally()` and `summary.json`)**:
+  - `tally()` aggregates only events sent to `io.emit` (`guard()` emits `llm`, `tool`, `read`, and `script` automatically for both live and replayed calls).
+  - `llmCalls`, `llmMs`, `cost`, `tokens`, and `peakContextTokens` cover **all** `io.llm` calls (main turns, `init`, and compaction summaries alike).
+  - `toolCalls`, `toolErrors`, and `toolMs` cover **all** `io.tool` calls, **including** nested tool calls inside `codemode` scripts (which also increment `codemode.nestedCalls`). A `codemode` script wrapper itself emits `script` (counted in `codemode.scripts`), not `tool`.
+  - `compactionCount`, `projections`, and `contracts` count only `compaction`, `compaction-violation`, and `bounded-fallback` events (emitted by `defineCompaction`/`bounded` or manually via `io.emit`). A custom `Program` that rewrites `messages` directly without emitting events leaves those counts at `0`, and `<log>/session/*.jsonl` only records turns/compactions that emit `turn`/`compaction`/`bounded-fallback` events.
+  - `turns` and `finalContextTokens` come from the returned `Result` (not `tally()`), so they are `null` on error, abort, or fuel exhaustion; `fuelUsed` is `fuel - io.fuelLeft()` (excluding free `io.emit` calls).
 
 ---
 
@@ -99,7 +114,7 @@ Written to `<log>/summary.json` in `finally` before `dslh` exits:
   - `finalContextTokens` (`number | null`): `tokens(result.messages)` at run end.
   - `peakContextTokens` (`number`): Largest `input + cacheRead + cacheWrite` reported across all `llm` calls.
 - **Call, timing, cost, and token totals**:
-  - `llmCalls`, `toolCalls`, `toolErrors`, `fileReads` (`number`)
+  - `llmCalls`, `toolCalls`, `toolErrors`, `fileReads` (`number`) (`toolCalls` includes nested `codemode` tool calls, not the outer `script` call)
   - `llmMs`, `toolMs` (`number`): Sum of reported model and tool durations in milliseconds.
   - `cost` (`number`): Total USD cost computed by `pi-ai`'s `calculateCost` (endpoint models use the `DSLH_MODEL_PRICE_*` prices, `0` when unset; `analysis/summarize.py` can recompute with `--price-*` or the same env vars).
   - `tokens`: `{ input, output, cacheRead, cacheWrite, total }` summed across all `llm` calls.

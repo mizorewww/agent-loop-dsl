@@ -5,7 +5,7 @@ title: 在 Harbor 上评测
 description: 使用 dslh Harbor 适配器在本地 Docker 容器中运行 FrontierHarness Eval 基准任务。
 ---
 
-`harbor/` 目录将 `dslh` 接入 [Harbor](https://pypi.org/project/harbor/) 评测框架，用于在本地隔离的 Docker 容器中运行 [FrontierHarness Eval](https://frontierharness.org)（`frontier-harness-eval/frontier-harness-eval@v1.1.0`）任务集：
+`harbor/` 目录将 `dslh` 接入 [Harbor](https://pypi.org/project/harbor/) 评测框架，用于在本地 Docker 容器中运行 [FrontierHarness Eval](https://frontierharness.org)（`frontier-harness-eval/frontier-harness-eval@v1.1.0`）任务集：
 
 ```bash
 bun run build:linux
@@ -28,7 +28,7 @@ STYLE=pi WINDOW=65536 harbor/run.sh smoke 'terminal-bench/regex-log'
    bun run build:linux
    ```
 
-3. 复制 `.env.example` 为仓库根目录的 `.env`，配置接口、密钥与模型规格（以下是实验所用的值，接口为 Ollama Cloud；`DSLH_MODEL_*` 的含义见[命令行参考](../reference/cli-and-logs)）。`harbor/run.sh` 与 `harbor/dslh_agent.py` 只会通过容器执行进程的环境变量传入密钥，绝不会把密钥写入作业配置文件或日志目录：
+3. 复制 `.env.example` 为仓库根目录的 `.env`，配置接口、密钥与模型规格（以下是实验所用的值，接口为 Ollama Cloud；`DSLH_MODEL_*` 的含义见[命令行参考](../reference/cli-and-logs)）。`harbor/run.sh` 与 `harbor/dslh_agent.py` 在运行时直接通过容器进程环境变量传入这些配置，不会把密钥写入作业配置文件或 `dslh-params.json`：
 
    ```ini title=".env"
    OPENAI_BASE_URL=https://ollama.com/v1
@@ -69,7 +69,7 @@ STYLES="pi codex" WINDOWS="65536 131072" N_TASKS=5 ATTEMPTS=1 CONCURRENCY=4 harb
 | 变量名 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `MODEL` | `$DSLH_MODEL` | 传给 `dslh --model` 的模型标识。 |
-| `STYLE` / `STYLES` | `pi codex claude-code swe-agent gemini-cli plan-execute` | 单个 style（用于 `smoke`、`tasks`）或空格分隔列表（用于 `grid`）；同样支持 `swe-agent-bounded`、`pi-codemode`、`swe-agent-codemode`。 |
+| `STYLE` / `STYLES` | `pi codex claude-code swe-agent gemini-cli plan-execute` | 单个 style（用于 `smoke`、`tasks`）或空格分隔列表（用于 `grid`）；也支持 `swe-agent-bounded`、`none`、`truncate`、`pi-codemode`、`swe-agent-codemode`。 |
 | `WINDOW` / `WINDOWS` | `131072` / `131072 65536 1048576` | 单个窗口大小或 `grid` 使用的窗口列表。 |
 | `FUEL` | `dslh` 默认值（`3000`） | 可选覆盖 `--fuel`。 |
 | `TOOLS` | style 默认值 | 可选覆盖 `--tools`（`direct`、`codemode-on`、`codemode-only`）。 |
@@ -85,8 +85,11 @@ STYLES="pi codex" WINDOWS="65536 131072" N_TASKS=5 ATTEMPTS=1 CONCURRENCY=4 harb
 `run.sh grid` 按 style 顺序串行启动作业，慢题会让后续 style 空等空闲槽位。正式跑多组对比时，使用 `harbor/job_config.py` 生成单份合并 `JobConfig`，让所有 `(window, style, bounded)` 组合共享同一个并发工作池：
 
 ```bash
+set -a; source .env; set +a
+
 uv run --no-project harbor/job_config.py \
   --job-name exp-w64k \
+  --jobs-dir jobs \
   --model "$DSLH_MODEL" \
   --styles pi codex claude-code swe-agent gemini-cli plan-execute \
   --windows 65536 \
@@ -94,11 +97,10 @@ uv run --no-project harbor/job_config.py \
   --thinking max \
   --concurrency 8 > /tmp/exp-w64k.json
 
-set -a; source .env; set +a
 PYTHONPATH=harbor harbor run -c /tmp/exp-w64k.json -y
 ```
 
-`job_config.py` 会把 `OPENAI_BASE_URL` 的主机名写入 `"extra_allowed_hosts"`（可用 `--allow-host` 覆盖；实验中为 `ollama.com`；确保 `batched-eval-parity` 这类禁用公网的题目仍能访问模型接口），并默认将评分器超时倍率 `verifier_timeout_multiplier` 设为 `3.0`。
+`job_config.py` 会从当前环境变量读取 `OPENAI_BASE_URL` 并将其主机名写入 `"extra_allowed_hosts"`（可用 `--allow-host` 覆盖；实验中为 `ollama.com`），让 `batched-eval-parity` 这类禁用公网的题目仍能访问模型接口；同时默认将评分器超时倍率 `verifier_timeout_multiplier` 设为 `3.0`（省略 `--jobs-dir` 时默认输出到 `/tmp/research/self-mod-agent-dsl/jobs`）。
 
 ## 用 `analysis/summarize.py` 汇总结果表
 
@@ -112,5 +114,6 @@ uv run --no-project analysis/summarize.py jobs/exp-w64k --out /tmp/exp-summary
 
 ## 容器运行注意事项
 
+- Harbor 适配器 `harbor/dslh_agent.py` 在容器内通过 `--style` 运行打包进 `dist/dslh-linux-*` 的内置 style（如需在 Harbor 中评测自定义 `Program`，需先在 `src/styles/` 注册并重新执行 `bun run build:linux`）。
 - FrontierHarness v1.1 题目镜像均为 `linux/amd64`（基于 Debian/Ubuntu glibc）。在 Apple Silicon Mac 上容器通过模拟层运行，`dslh_agent.py` 会在容器内检查 `uname -m` 并自动上传 `dist/dslh-linux-x64`。
 - 不少题目的评分器会在容器内现场下载 `uv` 与 CPython；网络较慢时请保持 `--verifier-timeout-multiplier 3`，避免评分阶段超时误判。

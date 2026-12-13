@@ -24,15 +24,15 @@ description: FrontierHarness Eval 上的受控实验设计、前期试跑观察�
 
 现成的开源或商业编程 harness 往往同时绑定了各自不同的提示词、工具实现、重试逻辑与 context compaction，直接跑分很难分清差异究竟来自 compaction 还是工具细节。
 
-本项目的基准实验将底层运行条件全部固定：
+本项目的基准实验将模型、提示词与基础工具全部固定，只改变内置 `Program`（各 style）的上下文策略：
 
-- **评测基准**：[FrontierHarness Eval](https://frontierharness.org) `v1.1.0`（共 `62` 道终端编程题，通过 Harbor 在独立 Docker 容器内执行并判分）。
+- **评测基准**：[FrontierHarness Eval](https://frontierharness.org) `v1.1.0`（共 `62` 道终端编程题，通过 Harbor 在各自的 Docker 容器内执行并判分）。
 - **模型与推理配置**：统一通过 Ollama Cloud 的兼容 OpenAI 接口调用 `deepseek-v4.1-flash:1017`，固定开启 `thinking: "max"` 与 `fuel: 3000`。
-- **共享底座**：所有 style 共用完全一致的 `CODING_AGENT` system prompt 和四个 `pi-coding-agent` 工具（`bash`、`read`、`edit`、`write`）。
+- **共享模型、提示词与工具**：所有 style 共用完全一致的 `CODING_AGENT` system prompt 和四个 `pi-coding-agent` 工具（`bash`、`read`、`edit`、`write`）；除六个核心 style 外，仓库也内置了无压缩对照 `none` 与无模型截断基线 `truncate`。
 - **双窗口对照**：将频繁触发压缩的 `--window 65536`（`64K`）与几乎不触发压缩的 `--window 1048576`（`1M`）配对，单独剥离出 compaction 带来的准确率变化与成本节省。
 - **统计与剔除规则（`analysis/summarize.py`）**：
-  - **有效计分（scored）与基础设施故障（infra）**：评分器正常产出得分，或因 agent 自身原因失败（非零退出码、agent 超时、`context_overflow`、`out_of_fuel`，记为 `0` 分）的试验均纳入计分；因 Docker 拉取/启动异常、评分器下载超时或模型接口 `5xx`/`429`/网络断连中断的试验归为 `infra`，在同槽位有计分结果时自动剔除。
-  - **成本核算**：基于 `events.jsonl` 按 `deepseek-v4.1-flash` 单价（未缓存输入 `$0.30`、缓存读取 `$0.006`、输出 `$1.20` / 百万 token）分别核算 agent loop 与 compaction 摘要的模型开销。
+  - **有效计分（scored）与基础设施故障（infra）**：评分器正常产出得分，或因 agent 自身原因失败（已启动后的非零退出码、agent 超时、上下文/输出超限、`context_overflow`、`out_of_fuel`，无得分时记为 `0` 分）的试验均纳入计分；因 Docker 拉取/启动异常、评分器超时或缺失得分、agent 未启动（无日志且 0 次模型调用）或模型接口 `5xx`/`429`/网络断连中断的试验归为 `infra`，在同槽位有计分结果时自动剔除。
+  - **成本核算**：默认使用 `events.jsonl` 中每条 `llm` 事件记录的费用（或通过 `--price-*` / `DSLH_MODEL_PRICE_*` 按 `deepseek-v4.1-flash` 单价——未缓存输入 `$0.30`、缓存读取 `$0.006`、输出 `$1.20` / 百万 token——重新核算），并将紧邻非 `view` `compaction` 事件前的无工具摘要调用从主循环开销中拆分出来统计。
   - **契约健康度**：统计 `no-shrink` 与 `thrash` 违约次数、`boundedFallbacks` 兜底次数以及压缩后平均窗口占比 `meanPostFraction`。
 
 ## 单题试跑中的前期观察

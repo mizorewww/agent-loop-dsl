@@ -5,7 +5,7 @@ title: Evaluate on Harbor
 description: Run FrontierHarness Eval tasks locally in Docker containers using the dslh Harbor adapter.
 ---
 
-The `harbor/` directory integrates `dslh` with [Harbor](https://pypi.org/project/harbor/) to run [FrontierHarness Eval](https://frontierharness.org) (`frontier-harness-eval/frontier-harness-eval@v1.1.0`) inside isolated local Docker containers:
+The `harbor/` directory integrates `dslh` with [Harbor](https://pypi.org/project/harbor/) to run [FrontierHarness Eval](https://frontierharness.org) (`frontier-harness-eval/frontier-harness-eval@v1.1.0`) in local Docker containers:
 
 ```bash
 bun run build:linux
@@ -28,7 +28,7 @@ STYLE=pi WINDOW=65536 harbor/run.sh smoke 'terminal-bench/regex-log'
    bun run build:linux
    ```
 
-3. Copy `.env.example` to `.env` at the repository root, and set the endpoint, key and model description there. The values below are the ones our experiments use; the endpoint is Ollama Cloud. The [CLI reference](../reference/cli-and-logs) explains each `DSLH_MODEL_*` variable. `harbor/run.sh` and `harbor/dslh_agent.py` pass these variables only into the container process environment and never write them into job configs or logs:
+3. Copy `.env.example` to `.env` at the repository root, and set the endpoint, key and model description there. The values below are the ones our experiments use; the endpoint is Ollama Cloud. The [CLI reference](../reference/cli-and-logs) explains each `DSLH_MODEL_*` variable. `harbor/run.sh` and `harbor/dslh_agent.py` pass these variables into the container process environment at runtime instead of writing API keys into job config JSON files or `dslh-params.json`:
 
    ```ini title=".env"
    OPENAI_BASE_URL=https://ollama.com/v1
@@ -69,7 +69,7 @@ Environment variables accepted by `harbor/run.sh`:
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `MODEL` | `$DSLH_MODEL` | Model ID passed to `dslh --model`. |
-| `STYLE` / `STYLES` | `pi codex claude-code swe-agent gemini-cli plan-execute` | Single style (`smoke`, `tasks`) or space-separated list (`grid`); also accepts `swe-agent-bounded`, `pi-codemode`, `swe-agent-codemode`. |
+| `STYLE` / `STYLES` | `pi codex claude-code swe-agent gemini-cli plan-execute` | Single style (`smoke`, `tasks`) or space-separated list (`grid`); also accepts `swe-agent-bounded`, `none`, `truncate`, `pi-codemode`, `swe-agent-codemode`. |
 | `WINDOW` / `WINDOWS` | `131072` / `131072 65536 1048576` | Single window or space-separated list for `grid`. |
 | `FUEL` | `dslh` default (`3000`) | Optional `--fuel` override. |
 | `TOOLS` | style default | Optional `--tools` override (`direct`, `codemode-on`, `codemode-only`). |
@@ -85,8 +85,11 @@ Environment variables accepted by `harbor/run.sh`:
 Sequential `run.sh grid` jobs wait for the slowest task of one style before starting the next style. For larger evaluations, `harbor/job_config.py` generates a single Harbor `JobConfig` containing all `(window, style, bounded)` combinations so they share one worker pool:
 
 ```bash
+set -a; source .env; set +a
+
 uv run --no-project harbor/job_config.py \
   --job-name exp-w64k \
+  --jobs-dir jobs \
   --model "$DSLH_MODEL" \
   --styles pi codex claude-code swe-agent gemini-cli plan-execute \
   --windows 65536 \
@@ -94,11 +97,10 @@ uv run --no-project harbor/job_config.py \
   --thinking max \
   --concurrency 8 > /tmp/exp-w64k.json
 
-set -a; source .env; set +a
 PYTHONPATH=harbor harbor run -c /tmp/exp-w64k.json -y
 ```
 
-`job_config.py` also adds `OPENAI_BASE_URL`'s host to `"extra_allowed_hosts"` (override with `--allow-host`; `ollama.com` in our experiments), so tasks with `allow_internet = false` (such as `batched-eval-parity`) can still reach the model endpoint, and sets `verifier_timeout_multiplier` to `3.0` by default.
+`job_config.py` reads `OPENAI_BASE_URL` from the current environment and adds its host to `"extra_allowed_hosts"` (override with `--allow-host`; `ollama.com` in our experiments) so tasks with `allow_internet = false` (such as `batched-eval-parity`) can still reach the model endpoint, and sets `verifier_timeout_multiplier` to `3.0` by default (if `--jobs-dir` is omitted, it defaults to `/tmp/research/self-mod-agent-dsl/jobs`).
 
 ## Summarize Results with `analysis/summarize.py`
 
@@ -112,5 +114,6 @@ This writes `per_style.md`, `per_style.csv`, `trials.csv`, `matrix.csv`, and `ta
 
 ## Container Notes
 
+- The Harbor adapter (`harbor/dslh_agent.py`) invokes `--style` on the compiled `dist/dslh-linux-*` binary inside the container (to evaluate a custom `Program` in Harbor, register it in `src/styles/` and re-run `bun run build:linux`).
 - FrontierHarness v1.1 task images are `linux/amd64` (Debian/Ubuntu glibc). On Apple Silicon Macs they run under Rosetta/QEMU emulation, and `dslh_agent.py` automatically selects `dist/dslh-linux-x64` after checking `uname -m` inside the container.
 - Task verifiers download `uv` and CPython inside the container at grading time; keep `--verifier-timeout-multiplier 3` on slower networks so verifier setup does not time out.

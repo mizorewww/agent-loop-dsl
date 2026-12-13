@@ -2,77 +2,62 @@
 id: theory
 slug: /theory
 title: Theory
-description: What agent-loop-dsl guarantees, what static analysis cannot decide, and how runtime contracts bound context compaction.
+description: What agent-loop-dsl actually guarantees and does not guarantee, why static analysis cannot decide termination, and how bounded() caps compaction size.
 ---
 
-`agent-loop-dsl` embeds agent loops in full TypeScript, enforces capability boundaries at runtime through `guard()`, and expresses context-size guarantees as composable library combinators such as `bounded()`:
+`agent-loop-dsl` writes agent loops in plain TypeScript (`Program = (task, run) => Promise<Result>`). When a program sends model and tool calls through `run.io`, the host's `guard()` meters calls (`fuel`), records and prefix-replays `IOLog`, and emits events, while library combinators such as `bounded()` put a runtime size ceiling on individual compaction steps:
 
 ```ts
-import { agent, bounded, codexCompact } from "./src/dsl";
+import { bounded, codexCompact, type Rewrite } from "./src/dsl";
 
-// Whenever codexCompact fires, if messageTokens([task, note]) + overhead <= 0.6 * window,
+// Whenever codexCompact fires, if messageTokens([...pinned, note]) + overhead <= 0.6 * window,
 // then messageTokens(out) + overhead <= 0.6 * window.
-export default agent({
-  remember: bounded(codexCompact({ threshold: 0.9 }), { limit: 0.6 }),
-});
+const compact: Rewrite = bounded(codexCompact({ threshold: 0.9 }), { limit: 0.6 });
+// Call `messages = await compact(messages, ctx)` directly in your own Program loop,
+// or pass it to the optional `agent({ remember: compact })` helper.
 ```
 
-## Capabilities Instead of Restricted Syntax
+## Explicit IO Instead of Restricted Syntax
 
-Early prototypes of this project used a restricted AST language with syntactically bounded loops. That design was rejected because realistic loop modifications could not be expressed cleanly: spawning sub-agents, sampling best-of-`n` `think` candidates, holding closure state in `stop` to force a test run before finishing, or switching styles mid-task.
+Early prototypes of this project used a restricted AST language with syntactically bounded loops. That design was rejected because realistic loop modifications could not be expressed cleanly: spawning sub-agents, sampling best-of-`n` candidates, running a verification pass before finishing, or switching strategies mid-task.
 
-Safety in `agent-loop-dsl` comes from **capabilities**, while expressiveness comes from full TypeScript:
+`agent-loop-dsl` keeps full TypeScript and makes external calls explicit on `run.io`:
 
-- A `Program` touches the outside world exclusively through `run.io` (`llm`, `tool`, `readFile`, `script`).
-- `guard()` wraps `io` on the host side to enforce fuel limits, record `IOLog` entries, serve deterministic replays, and emit telemetry.
-- Benchmark evaluators (such as Harbor's verifier) live outside `io`, so candidate programs cannot inspect or tamper with grading.
-- Because `Program = (task, run) => Promise<Result>`, styles compose like ordinary async functions over the same `run.io` (see [Change the Loop](./changing-the-loop)).
+- **Explicit IO convention**: Built-in styles and helpers talk to the model and tools through `run.io` (`llm`, `tool`, `readFile`, `script`). A `Program` is just an async function `(task, run) => Promise<Result>`, so you can use ordinary variables, loops, and branches or call other `Program`s directly (see [Change the Loop](./changing-the-loop)). `agent(spec)` is an optional convenience helper for the common 5-step loop.
+- **What `guard()` actually does**: Wraps `World` to meter `llm`, `tool`, `readFile`, and `script` (plus nested `tool` calls inside a script) with `fuel`, record `IOLog`, serve a matching finished prefix on replay, and emit typed events. Note that `io.emit` is **free** (0 fuel).
+- **What `guard()` does NOT do (important limits)**:
+  - **`--program` is trusted TypeScript, not a sandbox**: `dslh --program` dynamically `import()`s the file inside the host Bun process. Nothing in the runtime stops it from importing `node:fs`, calling `fetch` or `Bun.spawn`, or reading environment variables. (Only LLM-generated `codemode` JS runs inside QuickJS Wasm, and those scripts can still call whatever tools are exposed to them.)
+  - **Not a termination guarantee**: `guard()` only deducts fuel when metered `run.io` methods are called. A pure JS loop (`while (true) {}`), a loop calling only `io.emit`, or code that catches `OutOfFuel` will not be stopped by `guard()`.
+  - **Not benchmark security**: In Harbor runs, container lifecycle and post-run grading live in Harbor outside `dslh`, not from `guard()` confining untrusted TypeScript.
 
-**Planned (not yet implemented): runtime self-modification.** Allowing an agent to propose edits to its own `Program` is planned via a host capability `proposeProgram(source)` that runs `tsc` (returning diagnostics on failure), swaps programs only between tasks or turns, and evaluates candidates via counterfactual replay on recorded logs while keeping budgets and verifiers on the host.
+**Planned (not yet implemented): runtime self-modification.** Running untrusted or agent-generated candidate `Program`s would require real isolation outside the TypeScript runtime (OS/container/process sandboxing, out-of-process budget enforcement, and a separate verifier), not `guard()` alone.
 
-## Termination Cannot Be Decided Statically
+## When does a loop stop?
 
-In a Turing-complete language like TypeScript, static analyzers cannot decide whether an arbitrary agent program halts, calls `io.llm` at most `N` times, or always compacts history (Turing, 1936; Rice, 1953).
+A model may keep requesting tools. The condition `toolCalls(reply).length === 0` alone gives no upper bound on turns. A program can still have a provable bound, for example by processing a finite list once.
 
-For coding agents, a sharper obstacle applies even to the standard 5-line `while` loop:
-
-```ts
-for (let turn = 1; ; turn++) {
-  const reply = await r.think(await r.view(messages, ctx), ctx);
-  const results = await r.act(reply, ctx);
-  if (r.stop({ reply, results, messages, turn })) return;
-}
-```
-
-Whether `noToolCalls(reply)` ever holds depends on the outputs of an external language model. Modeling the LLM as an arbitrary oracle, an adversarial oracle that emits a tool call on every turn makes the loop run forever. Any **sound** static analyzer inspecting program text alone must therefore report "may not terminate." Termination is a property of `program × model × environment`, never of program syntax alone.
-
-Every formal route to a static termination proof collapses into placing a syntactic step counter into the language:
-
-- **Restricted total languages**: Primitive-recursive LOOP programs (Meyer & Ritchie, 1967), total functional programming (Turner, 2004), structural recursion in Coq or Agda, and λA's bounded fixpoint `fix_n` all guarantee termination by requiring a finite syntactic bound `n` (which moves runtime fuel into syntax and bounds step count without guaranteeing task completion).
-- **Sound-but-incomplete termination provers**: Ranking functions (Floyd, 1967), size-change termination (Lee, Jones, & Ben-Amram, 2001), and Terminator/T2 (Cook, Podelski, & Rybalchenko, 2006) require a well-founded decreasing measure over program state. Because an agent loop exits on an oracle output, no decreasing measure exists unless you add an explicit counter.
-- **Amortized resource analysis**: Resource-aware type systems such as RAML (Hoffmann et al.) likewise require statically bounded loop iterations and give no finite bound for oracle-driven loops.
-
-Consequently, "statically guaranteed to stop" and "work until the task is done" cannot hold simultaneously: either a step bound is written in syntax, or termination is governed by runtime policy.
+In the built-in loops, each pass calls `session.query`, which spends fuel. With finite fuel, if each call and the work between calls finish and `OutOfFuel` propagates, the loop eventually returns or throws. This says nothing about task success. A custom `while (true) {}` spends no fuel at all.
 
 ## From `fuel` to a Host Policy Layer
 
-At current HEAD, `guard()` bounds execution with **`fuel`** (default `3000`): every call to `llm`, `tool`, `readFile`, `script`, or a nested tool inside a script consumes 1 unit, throwing `OutOfFuel` (exit code `2`) and closing any active QuickJS sandbox when exhausted.
+At current HEAD, `guard()` meters `run.io` calls with **`fuel`** (default `3000`): each call to `io.llm`, `io.tool`, `io.readFile`, `io.script`, or a nested `io.tool` inside a script consumes 1 unit, while `io.emit` consumes 0. Exhausting fuel throws `OutOfFuel` (CLI exit code `2`; built-in `defineCompaction`, `bounded`, and `codemode` rethrow it, and `codemode` closes its QuickJS instance). `SIGINT`/`SIGTERM` cancellation is wired separately by `dslh` via `run.signal` (`AbortSignal`) into `piWorld`, `codemode`, and helpers.
 
-Call-count fuel is a blunt instrument: interactive users already have `Ctrl-C` (`AbortSignal`), benchmarks enforce per-task wall-clock timeouts, and charging 1 unit treats a long reasoning call identically to `ls`. The durable invariant is that **every external effect crosses `guard()`**.
+Call-count fuel is a blunt instrument: interactive users already have `Ctrl-C` (`AbortSignal`), benchmarks enforce per-task wall-clock timeouts, and charging 1 unit treats a long reasoning call identically to `ls`. For cooperative programs that keep external calls on `run.io`, routing through `guard()` lets budgeting evolve independently of the loop code.
 
-**Planned evolution (not yet implemented)**: Replace raw `fuel` with a configurable `Budget` policy in `guard()` supporting token, USD cost, wall-time, and call limits. Interactive runs can run unbounded or pause-and-ask (resuming from the recorded `IOLog` checkpoint), benchmarks match official task timeouts, and only unattended search or self-modification enforces strict per-candidate hard stops.
+**Planned evolution (not yet implemented)**: Replace raw `fuel` with a configurable `Budget` policy in `guard()` supporting token, USD cost, wall-time, and call limits. Interactive runs can run unbounded or pause-and-ask, benchmarks match official task timeouts, and unattended search or self-modification would pair hard budgets with external process/container isolation.
 
 ## What Static Analysis Can Check: Guardedness
 
-Instead of static termination, the useful static property for agent programs is **guardedness**: every loop iteration and recursive path performs at least one `io` call, inspired by productivity in coinduction and guarded recursion (Nakano, 2000).
+Instead of static termination, a useful static check for cooperative agent programs is **guardedness**: every loop iteration and recursive path performs at least one metered `io` call, inspired by productivity in coinduction and guarded recursion (Nakano, 2000).
 
-Guardedness closes the single bypass in capability gating: a pure spin loop `while (true) {}` makes zero `io` calls and never enters `guard()`.
+Even when a program follows the `run.io` convention and does not call host APIs directly, a pure spin loop (`while (true) {}`) or a loop calling only `io.emit` consumes zero fuel. Guardedness targets that gap:
 
 | Mechanism | Status | What it checks or enforces |
 | :--- | :--- | :--- |
-| **Host `guard()`** | Implemented | Fuel cap (`OutOfFuel`), `AbortSignal`, deterministic `IOLog` record/replay, typed events. |
-| **AST guardedness & cost-shape lint** | Planned | Sound, incomplete static warnings when a loop/recursion path lacks an `io` call, or when a role multiplies calls per turn (such as `bestOfTwo`). |
-| **Worker watchdog** | Planned | Host-side wall-clock termination backstop for unguarded synchronous loops. |
+| **Host `guard()`** | Implemented | Meters `io.llm`/`tool`/`readFile`/`script` with `fuel` (`OutOfFuel`; `emit` is free), records `IOLog`, replays matching finished prefix before going live, emits typed events. |
+| **`dslh` `AbortSignal` forwarding** | Implemented | Binds `SIGINT`/`SIGTERM` to `run.signal` and forwards it to `piWorld` and `codemode` to cancel in-flight calls. |
+| **AST guardedness & cost-shape lint** | Planned | Sound, incomplete static warnings when a loop/recursion path lacks a metered `io` call, or when a step multiplies calls per turn (such as `bestOfTwo`). |
+| **Worker / out-of-process watchdog** | Planned | Wall-clock termination backstop for unguarded synchronous loops. |
 
 ## Compaction Contracts and `bounded()`
 
@@ -88,7 +73,7 @@ Unlike termination, "compaction shrank the context" is a single-step postconditi
 1. **`no-shrink`**: `messageTokens(after) >= messageTokens(before)`.
 2. **`thrash`**: `messageTokens(after) + overhead(before) >= trigger - δ`, where `δ = margin * window` (default `5%` of `window`), checked for steps with a token `trigger`.
 
-Individual deterministic operators also satisfy structural bounds: `mask` is monotone non-increasing whenever its placeholder is shorter than the replaced tool output; `truncate` outputs at most `task + note + target * window`; and `summarize` / `askInContext` with `{ maxTokens }` cap visible summary text at `maxTokens` tokens.
+Individual deterministic operators also have clear structural behavior: `mask` is monotone non-increasing whenever its placeholder is shorter than the replaced tool output; `truncate` keeps `[task, note]` plus the newest valid cut-point suffix targeting `target * window` (returning `msgs` unchanged if a single newest turn has no earlier cut point; wrap in `bounded()` for a hard cap); and `summarize` / `askInContext` with `{ maxTokens }` cap visible summary text at `maxTokens` estimated tokens.
 
 ### Proposition (`bounded`)
 
@@ -109,11 +94,12 @@ Let `pinned` be the run's task message (`ctx.task`, or the first user message), 
 
 ## Summary of Guarantees
 
-| Property | Guaranteed? | How |
+| Property | Guaranteed? | Notes |
 | :--- | :--- | :--- |
-| **Capability isolation of side effects** | Yes | All model, tool, file-read, and script calls pass through `guard()`. |
-| **Deterministic prefix replay** | Yes | `IOLog` request matching + `stampAfter` timestamps + atomic `io.script` replay. |
-| **Post-compaction size ceiling** | Yes (opt-in) | `bounded(r, { limit })` when `messageTokens([task, note]) + overhead <= limit`. |
+| **Metering and event logging for `run.io` calls** | Yes (for calls via `run.io`) | `guard()` charges `fuel`, records `IOLog`, and emits events for `llm`, `tool`, `readFile`, `script` (and nested `tool` calls); `io.emit` is free. |
+| **Matching-prefix IO replay** | Yes (matching finished prefix only) | Replays matching finished `IOLog` entries (ignoring `timestamp`) then switches to live; does not reproduce disk file edits or promise perfect determinism for arbitrary JS. |
+| **Post-compaction size ceiling** | Yes (opt-in, `pi-ai` estimator) | `bounded(r, { limit })` when `messageTokens([...pinned, note]) + overhead <= limit`. |
 | **Contract violation visibility** | Yes | `defineCompaction` emits `compaction-violation` (`no-shrink`, `thrash`) on every firing. |
-| **Static termination of arbitrary loops** | No | Undecidable / oracle-dependent; bounded at runtime by `fuel`, `AbortSignal`, and timeouts. |
+| **Sandboxing arbitrary `--program` TypeScript** | No | `--program` runs as trusted code via dynamic `import()` in the host process; `guard()` does not prevent direct Node/Bun IO or provide benchmark security. |
+| **Termination of arbitrary loops (static or runtime)** | No | Static termination is undecidable and model-dependent; `fuel` only meters `run.io` calls and does not stop pure JS loops (`while (true) {}`) or caught `OutOfFuel`. |
 | **Summary quality or task success** | No | Measured empirically on benchmarks (see [Experiments](./running-and-experiments)). |

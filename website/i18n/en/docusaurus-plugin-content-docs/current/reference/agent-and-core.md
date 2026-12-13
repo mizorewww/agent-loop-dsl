@@ -1,23 +1,112 @@
 ---
 id: agent-and-core
 slug: /reference/agent-and-core
-title: agent() and Core API
-description: API reference for agent(), AgentSpec, loop(), Program, Ctx, IO, World, guard(), and piWorld().
+title: start(), agent(), and Core API
+description: API reference for start() sessions, the optional agent() shortcut, loop(), Program, Ctx, IO, World, guard(), and piWorld().
 ---
 
-`src/dsl.ts` re-exports all core builders, types, steps, helpers, and `styles` from a single entrypoint:
+`src/dsl.ts` re-exports `start()`, `agent()`, core types, built-in steps, helpers, and all 11 built-in `styles` from a single entrypoint:
 
 ```ts
 import {
-  agent, CODING_AGENT, loop, guard, OutOfFuel, tally,
-  type AgentSpec, type Program, type Run, type Result,
+  start, agent, CODING_AGENT, loop, guard, OutOfFuel, tally,
+  type Session, type SessionOptions, type AgentSpec, type Program, type Run, type Result,
   type Roles, type Ctx, type IO, type World, type IOLog,
 } from "./src/dsl";
 ```
 
-## `agent()`
+## `start()` and Session API
 
-Builds a `Program` with sensible coding-agent defaults for every loop role. Pass an `AgentSpec` object, or a zero-argument factory `() => AgentSpec` to allocate fresh closure state per run:
+`start()` initializes a session for an explicit `Program`, honoring `run` overrides with the same precedence as `agent()`, and returns the methods used to drive each turn:
+
+```ts
+function start(
+  task: string,
+  run: Run,
+  options?: {
+    system?: string;
+    tools?: Toolset;
+    window?: number;
+  },
+): Session;
+```
+
+### Options and `run` Override Precedence
+
+- `tools`: `run.tools ?? options?.tools ?? direct` (CLI `--tools` overrides `options.tools`).
+- `system`: Base prompt is `options?.system ?? CODING_AGENT`; if the active `Toolset` defines `guidelines`, they are appended separated by `"\n\n"`.
+- `window`: `run.window ?? options?.window ?? run.io.model.contextWindow` (the CLI sets `run.window` to `--window` or the model window).
+- `signal` and `remember`: Taken from `run.signal` and `run.remember` (for example, CLI `--bounded`).
+
+### Session Properties and Methods
+
+- **`session.task`** (`AgentMessage`): The initial user message built from `task`, also recorded as `ctx.task` so `bounded()` can pin it.
+- **`session.ask(history: Messages, prompt: string): Promise<string>`**: Asks the model in context via `askInContext` with tools disabled (`toolChoice: "none"`), typically for an initial plan before the loop. Falls back to out-of-band `summarize` on overflow or when no visible text is returned. Burns `io.llm` fuel and emits **no** `turn` event.
+- **`session.view(history: Messages, turn: number, rewrites?: Rewrite | Rewrite[]): Promise<Messages>`**: Runs a projection `Rewrite` with `phase: "view"` and `turn`, returning a temporary `Messages` list (bind to `const context`). Custom rewrites must leave the input intact. Pass `context` to both `session.query(context)` and `session.execute(reply, context, turn)`, and append `reply` and `results` only to `history`. Compactions inside `view` emit `compaction` events with `phase: "view"` (counted in `summary.json` `projections`).
+- **`session.query(context: Messages): Promise<AssistantMessage>`**: Sends one request through `run.io.llm` with the session's `system`, `context`, declared tools, and `run.signal`. Burns 1 fuel and emits an `llm` event, but **does not increment or commit a turn** and **does not emit a `turn` event**.
+- **`session.isOverflow(reply: AssistantMessage): boolean`**: Uses `run.io.isOverflow(reply)` when provided. Otherwise Pi checks for input overflow using `run.io.model.contextWindow`.
+- **`session.execute(reply: AssistantMessage, context: Messages, turn: number, options?: { parallel?: boolean }): Promise<ToolResultMessage[]>`**: Executes tool calls in `reply` using `context` (the actual message list the model saw this turn, passed as `{ assistant: reply, messages: [...context, reply] }`). Resets the consecutive overflow streak and always emits **1** `{ type: "turn", turn, reply, results }` event — even on a final text-only reply (`results` is `[]`). Replies cut off by `stopReason === "length"` receive error `ToolResultMessage` entries instead of executing possibly truncated arguments; calls to undeclared tools receive `Tool <name> not found` error results.
+- **`session.remember(history: Messages, turn: number, rewrites?: Rewrite | Rewrite[]): Promise<Messages>`**: Runs an optional rewrite after a non-stopping turn with `phase: "remember"` and `turn` (accepts a single `Rewrite`, a `Rewrite[]` array run left to right, or identity if omitted). Wrapped by `run.remember` when set (for example, CLI `--bounded`). Reassign the returned array to `history`.
+- **`session.recover(history: Messages, turn: number, rewrites?: Rewrite | Rewrite[]): Promise<Messages | undefined>`**: Called when `session.isOverflow(reply)` is `true`. Runs the optional rewrite (single `Rewrite`, array, or identity by default), wrapped by `run.remember` (so recovery can shrink history even for `none` under `--bounded`), with `phase: "remember"` and `overflow: true` (forcing `defineCompaction` triggers to fire). Returns the smaller `Messages` when `messageTokens(compacted) < messageTokens(history)` and consecutive overflow retries are `<= 2`; otherwise returns `undefined` so the caller exits with `reason: "context_overflow"`.
+
+### Errors, Turns, and Events Contract
+
+- **Errors**: `OutOfFuel` (CLI exit code `2`) and `run.signal` aborts propagate directly out of `ask`, `view`, `query`, `execute`, `remember`, and `recover`. Non-overflow provider errors (`stopReason === "error"`) throw from `piWorld`'s `llm()`; real context-window overflows are returned as an `AssistantMessage` so `session.isOverflow(reply)` can invoke `session.recover(...)`. Inside `defineCompaction`, rewrite errors other than `OutOfFuel` and aborts are recorded on a `compaction` event's `error` field and leave messages unchanged.
+- **Turns and stop reasons**: Only `session.execute` commits a `turn` event; `session.query` and `session.recover` do not emit `turn` events. `Result.reason` is either `"completed"` (normal exit branch, which by default means the model stopped calling tools — not verified test success) or `"context_overflow"` (`session.recover` returned `undefined`).
+- **Events**: `io` and session calls produce the typed `Event` union below (see [CLI, Events, and Logs](./cli-and-logs) for `events.jsonl` and `summary.json` details):
+
+```ts
+type Event =
+  | { type: "llm"; req: LLMRequest; res: AssistantMessage; replayed: boolean }
+  | { type: "tool"; call: ToolCall; res: ToolResult; replayed: boolean; parent?: string }
+  | { type: "script"; call: ToolCall; res: ToolResultMessage; replayed: boolean }
+  | { type: "read"; path: string; res: string | undefined; replayed: boolean }
+  | { type: "turn"; turn: number; reply: AssistantMessage; results: ToolResultMessage[] }
+  | {
+      type: "compaction";
+      name: string;
+      phase: Phase;
+      turn: number;
+      before: number;
+      after: number;
+      next: number;
+      window: number;
+      msgsBefore: number;
+      msgsAfter: number;
+      messages: Messages;
+      error?: string;
+    }
+  | {
+      type: "compaction-violation";
+      name: string;
+      phase: Phase;
+      turn: number;
+      kind: "no-shrink" | "thrash";
+      before: number;
+      after: number;
+      overhead: number;
+      trigger: number | null;
+      margin: number;
+      window: number;
+    }
+  | {
+      type: "bounded-fallback";
+      name: string;
+      phase: Phase;
+      turn: number;
+      before: number;
+      after: number;
+      overhead: number;
+      limit: number;
+      window: number;
+      exceeded: boolean;
+      messages: Messages;
+    };
+```
+
+## `agent()` (Optional Shortcut and Compatibility Reference)
+
+`agent()` remains available as an optional declarative shortcut that builds a `Program` with coding-agent defaults for all five loop roles. Pass an `AgentSpec` object, or a zero-argument factory `() => AgentSpec` to allocate fresh closure state per run (for explicit control flow, prefer `start()` above; see [Change the Loop](../changing-the-loop) for the migration table):
 
 ```ts
 function agent(spec: AgentSpec | (() => AgentSpec)): Program
@@ -45,7 +134,7 @@ You are an autonomous coding agent working in a terminal. Use the tools (bash, r
 
 ## `loop()` and Role Types
 
-Runs the five-role turn cycle until `stop` returns `true`, overflow recovery gives up, `OutOfFuel` is thrown, or `ctx.signal` aborts:
+The five-role loop used internally by `agent()`, kept exported for compatibility. Runs until `stop` returns `true`, overflow recovery gives up, `OutOfFuel` is thrown, or `ctx.signal` aborts:
 
 ```ts
 function loop(r: Roles, messages: Messages, ctx: Ctx): Promise<Result>
@@ -105,10 +194,10 @@ interface Ctx {
   window: number;
   turn: number;
   phase?: Phase;
-  context?: Messages; // populated during `act`: what `think` saw this turn
-  task?: AgentMessage; // populated by `agent()`: pinned by `bounded()`
+  context?: Messages; // populated during tool execution: what the model saw this turn
+  task?: AgentMessage; // populated by `start()` / `agent()`: pinned by `bounded()`
   attempt?: { declared: boolean; fired: boolean }; // set internally by `bounded()`
-  overflow?: boolean; // true when `loop()` calls `remember` after a real model overflow
+  overflow?: boolean; // true when `recover` / overflow `remember` runs after a real model overflow
   signal?: AbortSignal;
 }
 ```
@@ -147,6 +236,7 @@ interface World {
   model: Model<Api>;
   tools: readonly ToolInfo[];
   thinking?: string;
+  isOverflow?(reply: AssistantMessage): boolean;
 }
 
 interface IO extends World {
@@ -172,7 +262,7 @@ Re-exported message types from `@earendil-works/pi-agent-core` and `@earendil-wo
 
 ## `guard()`, `OutOfFuel`, `IOLog`, and `tally()`
 
-`guard()` wraps a `World` with a fuel counter, `IOLog` recording, deterministic prefix replay, and event emission:
+`guard()` wraps a `World` with fuel metering for mediated calls, `IOLog` recording, prefix replay, and event emission:
 
 ```ts
 function guard(
@@ -196,8 +286,10 @@ type IOLog = {
 }[];
 ```
 
-- `fuelLeft()`: Returns remaining fuel clamped to `>= 0`.
-- `tally()`: Returns `{ add: (e: Event) => void, stats }` accumulating the run statistics written to `summary.json` (see [CLI, Events, and Logs](./cli-and-logs)).
+- **Fuel scope**: Each `llm`, `tool`, `readFile`, or `script` call burns 1 unit of fuel (nested `io.tool` calls inside `script` each burn 1 additional unit; `emit` burns 0), throwing `OutOfFuel` when exhausted. `guard()` meters **mediated `io` calls**, not termination of arbitrary TypeScript code that makes no `io` calls.
+- **Replay contract**: When `replay` is provided, as long as requests match finished entries in the log (ignoring `timestamp`), `guard()` returns recorded results without invoking the underlying `World` — so **replayed tool calls skip their real file and shell side effects on disk**. On the first mismatch or unfinished entry, replay stops and all later calls execute live against `world`.
+- **`fuelLeft()`**: Returns remaining fuel clamped to `>= 0`.
+- **`tally()`**: Returns `{ add: (e: Event) => void, stats }` accumulating the run statistics written to `summary.json` (see [CLI, Events, and Logs](./cli-and-logs)).
 
 ## `src/pi.ts` Host Builders
 

@@ -2,102 +2,64 @@
 id: concepts
 slug: /concepts
 title: Concepts
-description: How Program, io, the five loop roles, and view vs remember fit together.
+description: Explicit start() loops, history vs context vs IOLog vs turn events, view and remember, and the io boundary.
 ---
 
-Every agent in `agent-loop-dsl` is a `Program` whose side effects pass through `io`, and most programs are built with `agent()` by plugging `Rewrite` functions into `view` and `remember`:
+An agent is an async function of type `Program`. The [Introduction](./intro) shows a complete loop using `start(task, run)`. Its structure takes inspiration from `mini-swe-agent`. The built-in `swe-agent` style has a separate purpose. It masks older tool results with `maskObservations`.
 
-```ts
-import { agent, codexCompact, maskObservations } from "./src/dsl";
-
-// agent() returns a Program: (task: string, run: Run) => Promise<Result>
-export const myStyle = agent({
-  view: maskObservations({ keepLast: 5 }),     // projection for this turn only
-  remember: codexCompact({ threshold: 0.9 }),  // destructive rewrite of stored history
-});
-```
-
-## `Program` and `io`
-
-A `Program` is an async function from a task string and a `Run` handle to a `Result`:
-
-```ts
-type Program = (task: string, run: Run) => Promise<Result>;
-```
-
-Programs do not import HTTP clients, filesystem modules, or child processes directly. Instead, they reach the outside world solely through `run.io` (`IO`), which wraps a `World` implementation inside `guard()`:
-
-| Capability | What it does | Fuel cost |
-| :--- | :--- | :--- |
-| `io.llm(req, signal?)` | Calls the language model with `system`, `messages`, `tools`, and `options`. | 1 unit |
-| `io.tool(call, ctx, signal?)` | Executes one declared coding tool (`bash`, `read`, `edit`, `write`). | 1 unit |
-| `io.readFile(path, signal?)` | Reads current file contents directly from the workspace (used by `claudeCodeCompact`). | 1 unit |
-| `io.script(call, run)` | Wraps a `codemode` QuickJS execution as one recorded step; nested `io.tool` calls burn fuel individually. | 1 unit + nested calls |
-| `io.emit(event)` | Emits typed `Event` records (`turn`, `compaction`, `compaction-violation`, `bounded-fallback`) to the log sink. | 0 units |
-
-Routing all side effects through `io` gives you three properties without restricting TypeScript syntax:
-
-1. **Runtime fuel bound**: Every `io` call decrements `fuel`; exhausting it throws `OutOfFuel` (CLI exit code `2`).
-2. **Deterministic replay**: `guard()` records every call into an `IOLog` and serves recorded responses on `--replay` as long as requests match.
-3. **Function composition**: Because every style is a `Program`, a parent `Program` can invoke `await styles.pi!(subtask, run)` as a sub-agent, automatically sharing the parent's `io` fuel counter, telemetry stream, and replay log.
-
-## The Loop and Its Five Roles
-
-`agent(spec)` initializes `ctx`, runs `init` once on `[user(task)]`, and hands control to `loop(roles, messages, ctx)`:
+## Tracing One Full Turn
 
 ```mermaid
 flowchart TD
-  Init["init([user(task)], ctx)"] --> View["1. view(messages, ctx) -> context"]
-  View --> Think["2. think(context, ctx) -> reply"]
-  Think --> Ovf{"Context overflow?"}
-  Ovf -- "Yes" --> CompactOvf["remember(messages, { ...ctx, overflow: true })"]
-  CompactOvf --> Shrunk{"Shrank & <= 2 overflows?"}
-  Shrunk -- "Yes" --> View
+  Start["history = [session.task]"] --> View["1. context = session.view(history, turn, ...)"]
+  View --> Query["2. reply = session.query(context)"]
+  Query --> Ovf{"session.isOverflow(reply)?"}
+  Ovf -- "Yes" --> Recover["smaller = session.recover(history, turn, ...)"]
+  Recover --> Shrunk{"Shrank and <= 2 retries?"}
+  Shrunk -- "Yes" --> Reassign["history = smaller"]
+  Reassign --> View
   Shrunk -- "No" --> ExitOvf["Return reason: context_overflow"]
-  Ovf -- "No" --> Act["3. act(reply, { ...ctx, context }) -> results"]
-  Act --> Append["messages = [...messages, reply, ...results]"]
-  Append --> Stop{"4. stop(turnInfo)?"}
+  Ovf -- "No" --> Exec["3. results = session.execute(reply, context, turn)"]
+  Exec --> Append["4. history = [...history, reply, ...results]"]
+  Append --> Stop{"5. toolCalls(reply).length === 0?"}
   Stop -- "Yes" --> ExitOk["Return reason: completed"]
-  Stop -- "No" --> Remember["5. remember(messages, ctx) -> messages"]
+  Stop -- "No" --> Remember["6. history = session.remember(history, turn, ...)"]
   Remember --> View
 ```
 
-Each role has a small default implementation, so a style specifies only what differs:
+| Concept | Role and lifecycle |
+| :--- | :--- |
+| **`history`** | The program's transcript array (`Messages`), appended each turn and optionally compacted by `session.remember` or `session.recover`. It is a normal JS array reference — user code can mutate it directly. |
+| **`context`** | The message input sent to the model this turn: `history` as-is, or `const context = await session.view(history, turn, ...)` passed to both `session.query(context)` and `session.execute(reply, context, turn)`. Always append only to `history`. |
+| **`IOLog`** | Written only when `--record` is enabled; records only mediated `run.io` calls (`llm`, `tool`, `read`, `script` — not `turn`). One turn often produces multiple entries. |
+| **`turn` event** | A separate event used for the session transcript and stats. `session.query` does not commit a turn; every `session.execute` emits 1 `turn` event (even on a final text-only reply where `results` is `[]`). |
 
-- **`init`** (`Rewrite | Rewrite[]`, default: identity): Runs once before turn 1 (for example, `plan()` asks for a numbered plan before any tool call).
-- **`view`** (`Rewrite | Rewrite[]`, default: identity): Computes `context`, the temporary message list shown to `think` on the current turn.
-- **`think`** (`Think`, default: `llm`): Calls `ctx.io.llm` on `context` with `ctx.system` and the style's declared tools.
-- **`act`** (`Act`, default: `runTools()`): Executes tool calls in `reply` (in parallel unless `parallel: false`, a tool is local, or `executionMode === "sequential"`). Replies cut off by `stopReason === "length"` receive error `toolResult`s instead of executing truncated arguments.
-- **`stop`** (`Stop`, default: `noToolCalls`): Inspects `{ reply, results, messages, turn }` and returns `true` when the loop should exit with `reason: "completed"`.
-- **`remember`** (`Rewrite | Rewrite[]`, default: identity): Rewrites `messages` at the end of every non-stopping turn, persisting its output to all later turns.
+## `view`, `remember`, and `recover`
 
-**Overflow recovery**: When the model API returns a real context-window overflow, `loop()` skips `act` and calls `remember(messages, { ...ctx, overflow: true })`. Inside `defineCompaction`, `ctx.overflow` forces compaction to run even if its normal `when` predicate had not fired yet. If `messageTokens(compacted) >= messageTokens(messages)` or more than 2 consecutive overflows happen, `loop()` stops cleanly with `reason: "context_overflow"`.
+All three take `Rewrite = (msgs: Messages, ctx: Ctx) => Messages | Promise<Messages>`:
 
-## `view` vs `remember`
-
-Both `view` and `remember` accept the exact same `Rewrite` type:
-
-```ts
-type Rewrite = (msgs: Messages, ctx: Ctx) => Messages | Promise<Messages>;
-```
-
-Where you place a `Rewrite` determines whether it acts as a temporary lens or a permanent history edit:
-
-| Property | `view` (projection) | `remember` (destructive rewrite) |
+| Dimension | `session.view` (projection) | `session.remember` (history rewrite) |
 | :--- | :--- | :--- |
-| **Stored `messages` array** | Untouched; full transcript stays in memory. | Replaced by the returned `Messages` array. |
-| **When it runs** | Start of every turn, before `think`. | End of every non-final turn (and on overflow). |
-| **Prompt cache behavior** | Mutating an older message each turn (such as sliding a mask window) invalidates the cached prefix from that position onward. | Prefix stays append-only between compactions (high cache hit rate), then resets once when compaction rewrites history. |
-| **`summary.json` counter** | Increments `projections`. | Appends to `compactions` and records `contracts.postFractions`. |
-| **Typical steps** | `maskObservations`, `showPlan` | `piCompact`, `codexCompact`, `claudeCodeCompact`, `geminiCompact`, `truncate`, `bounded`, `reflectOnErrors` |
+| **Effect on `history`** | Leaves `history` untouched; produces this turn's `context`. | Reassign the returned array to `history`. |
+| **Timing & stats** | Before `query`; increments `projections` in `summary.json`. | End of non-stopping turns, wrapped by `run.remember` (`--bounded`); logged in `compactions`. |
+| **Prompt cache** | Editing older messages each turn invalidates the prefix from that point on. | Stays append-only between compactions for high cache hit rates. |
+| **Built-in steps** | `maskObservations`, `showPlan` | `piCompact`, `codexCompact`, `claudeCodeCompact`, `geminiCompact`, `truncate`, `bounded`, `reflectOnErrors` |
 
-You can combine both in one agent: use a fast, zero-LLM projection in `view` to keep routine turns lean, and a `remember` compaction to fold older turns once the transcript nears the context window:
+- **Overflow recovery**: When `session.isOverflow(reply)` is `true`, skip `execute` and call `session.recover(history, turn, rewrite?)` (runs with `overflow: true`). If it shrinks and consecutive overflows are `<= 2`, it returns the smaller `Messages`; otherwise it returns `undefined` so you exit with `context_overflow`. `session.execute` resets the streak.
+- **Optional array & `--bounded`**: Both `remember` and `recover` accept omitted (identity), a single `Rewrite`, or `Rewrite[]`, wrapped by `run.remember` (`--bounded`) — so `recover` can help even for `none`.
 
-```ts
-import { agent, maskObservations, piCompact } from "./src/dsl";
+## `Program` and the `io` Boundary
 
-export default agent({
-  view: maskObservations({ keepLast: 8 }),
-  remember: piCompact(),
-});
-```
+`type Program = (task: string, run: Run) => Promise<Result>` routes mediated side effects through `run.io` (a `World` wrapped by `guard()`):
+
+| Method | Purpose | Fuel |
+| :--- | :--- | :--- |
+| `io.llm(req, signal?)` | Makes one model call. | 1 |
+| `io.tool(call, ctx, signal?)` | Runs one declared tool (`bash`, `read`, `edit`, `write`). | 1 |
+| `io.readFile(path, signal?)` | Reads a workspace file directly (used by `claudeCodeCompact`). | 1 |
+| `io.script(call, run)` | Runs one `codemode` script (nested `io.tool` calls counted separately). | 1 + nested |
+| `io.emit(event)` | Emits typed `Event` records (`turn`, `compaction`, etc.). | 0 |
+
+- **Fuel meters mediated calls only**: Exhaustion throws `OutOfFuel` (CLI exit `2`); `guard()` does not guarantee termination of arbitrary TypeScript code that makes no `io` calls.
+- **Replay (`--replay`)**: Matching finished `IOLog` entries return recorded results and **skip real file/shell side effects on disk**; on divergence, execution goes live (see [Record and Replay](./guides/record-and-replay)).
+- **Composition & shortcut**: Invoke any built-in `styles` with the same `run` to share fuel and logs. For a standard single loop, `agent(spec)` remains an optional shortcut (see [Change the Loop](./changing-the-loop) and [Core API](./reference/agent-and-core)).

@@ -2,161 +2,141 @@
 id: changing-the-loop
 slug: /changing-the-loop
 title: 改写 Loop
-description: 替换 think、stop、act 角色，在闭包中保存单次运行状态，或直接编写调度子 agent 的完整 Program。
+description: 用 start() 直接改写循环：区分口头提醒与宿主强制测试、串行工具、多候选采样、前置计划、子 Agent 委派及 agent(spec) 迁移。
 ---
 
-除了配置 `view` 和 `remember`，你还可以替换 `agent()` 中的其他 loop 角色（`think`、`act`、`stop`、`init`），或者绕开 `agent()` 直接编写多阶段 `Program`：
+用 `start()` 编写循环时，改写控制流只需要普通变量、`if` 分支和 `await` 调用（基础结构见[核心概念](./concepts)）。
 
-```ts title="verify-before-done.ts"
-import { agent, piCompact, toolCalls, user } from "./src/dsl";
+## 口头提醒 vs. 宿主强制测试
 
-export default agent(() => {
-  let verified = false;
-  return {
-    remember: piCompact(),
-    stop(t) {
-      if (toolCalls(t.reply).length > 0) return false;
-      if (verified) return true;
-      verified = true;
-      t.messages.push(
-        user("Before finishing: run the tests once more and confirm they pass.", t.messages),
-      );
-      return false;
-    },
-  };
-});
-```
+`toolCalls(reply).length === 0` 只说明模型不再调用工具，不代表测试通过。不要把“提醒过一次”的状态命名为 `verified`。
 
-## 结束前强制跑一遍验证（`stop`）
-
-默认情况下，只要模型在回复中未发出工具调用（`noToolCalls`），`agent()` 就会立刻结束。向 `agent(() => ({ ... }))` 传入工厂函数，可以在每次运行启动时创建独立的闭包状态。
-
-在上面的 `verify-before-done.ts` 中：
-
-1. 当模型发出工具调用时，`stop(t)` 返回 `false`，loop 照常继续。
-2. 当模型第一次不带工具调用准备收尾时，`verified` 为 `false`：`stop` 将 `verified` 置为 `true`，向 `t.messages` 追加一条要求重跑测试的用户消息，并返回 `false` 让 loop 经过 `remember` 进入下一轮。
-3. 待模型跑完测试并再次不带工具调用回复时，`verified` 已为 `true`，loop 正常返回 `reason: "completed"`。
-
-## 替换模型的决策方式（`think`）
-
-`think` 的类型为 `(context: Messages, ctx: Ctx) => Promise<AssistantMessage>`。默认实现 `llm` 用 `ctx.system` 与当前声明的工具发起一次模型请求。
-
-你可以包装 `llm`，在同一轮采样多个候选回复并按规则择优：
-
-```ts title="best-of-two.ts"
-import { agent, llm, piCompact, toolCalls, type Think } from "./src/dsl";
-
-const bestOfTwo: Think = async (context, ctx) => {
-  const a = await llm(context, ctx);
-  const b = await llm(context, ctx);
-  // 优先选择继续调用工具推进任务的候选回复
-  return toolCalls(a).length >= toolCalls(b).length ? a : b;
-};
-
-export default agent({
-  think: bestOfTwo,
-  remember: piCompact(),
-});
-```
-
-两次 `llm` 调用都经过 `ctx.io.llm`，因此都会计入 `summary.json`、扣减同一次运行的 fuel，并支持确定性离线回放。
-
-## 改为串行执行工具（`act`）
-
-`act` 默认使用 `runTools()`，当单条回复包含多个工具调用时会通过 `Promise.all` 并行执行（本地工具如 `codemode` 或声明了 `executionMode: "sequential"` 的工具除外）。如需强制所有工具按顺序逐个执行，传入 `parallel: false`：
-
-```ts title="sequential-tools.ts"
-import { agent, piCompact, runTools } from "./src/dsl";
-
-export default agent({
-  act: runTools({ parallel: false }),
-  remember: piCompact(),
-});
-```
-
-## 在多个阶段间共享状态（`init` 与 `view`）
-
-当前置阶段生成的数据需要被后续阶段读取时，同样使用 `agent(() => ...)` 闭包。内置的 `plan-execute` style 在 `init` 阶段生成编号计划，并在每轮 `view` 顶部固定展示该计划：
-
-```ts title="plan-first.ts"
-import {
-  agent, maskObservations, piCompact, plan, reflectOnErrors, showPlan,
-} from "./src/dsl";
-
-export default agent(() => {
-  let currentPlan = "";
-  return {
-    init: plan((p) => { currentPlan = p; }),
-    view: [maskObservations({ keepLast: 8 }), showPlan(() => currentPlan)],
-    remember: [piCompact(), reflectOnErrors(3)],
-  };
-});
-```
-
-## 直接编写完整 `Program`（子 Agent 委派与折叠）
-
-`agent()` 本身只是一个返回 `Program` 的辅助构造函数：
+### 仅作一次口头提醒（不是验证）
 
 ```ts
-type Program = (task: string, run: Run) => Promise<Result>;
+// 循环前声明 `let reminded = false;`，在 `history = [...history, reply, ...results];` 后：
+if (toolCalls(reply).length === 0) {
+  if (reminded) return { messages: history, turns: turn, reason: "completed" };
+  reminded = true;
+  history = [...history, user("Before finishing, run the tests and confirm they pass.", history)];
+  history = await session.remember(history, turn, piCompact());
+  continue;
+}
 ```
 
-当单层循环不够用时，你可以直接实现 `Program`。因为所有内置 `styles` 也是 `Program`，主程序可以把子任务交给 `styles.pi`（或任意自定义 style）执行，直接透传同一个 `run` 对象以共享 fuel 预算与回放日志，丢弃子 agent 冗长的中间过程，仅把结论折回主线，最后把 `loop()` 当作普通函数调用完成收尾验证：
+模型下一轮仍可能不跑测试就直接口头回复，因此这只是提醒，不是校验。
 
-```ts title="plan-and-delegate.ts"
-import {
-  askInContext, direct, handoffMessage, llm, loop, maskObservations,
-  noToolCalls, piCompact, runTools, styles, user,
-  type Ctx, type Program,
-} from "./src/dsl";
+### 宿主强制运行 `bun test` 后再结束
 
-export const planAndDelegate: Program = async (task, run) => {
-  const ctx: Ctx = {
-    io: run.io,
-    tools: run.tools ?? direct,
-    system: "You are an autonomous coding agent.",
-    window: run.window ?? 65_536,
-    turn: 0,
-    signal: run.signal,
-  };
+在退出分支中直接通过 `run.io.tool` 运行测试命令，仅当 `!check.isError` 时返回 `reason: "completed"`；失败时把输出作为 `user` 消息写回 `history`（不能直接塞入孤立的 `toolResult`）：
 
-  const rawPlan = await askInContext(
-    [user(task)],
-    "Write a numbered plan with at most 3 steps. Do not call tools.",
-    ctx,
-  );
-  const steps = rawPlan
-    .split("\n")
-    .filter((line) => /^\s*\d+[.)]/.test(line))
-    .slice(0, 3);
+```ts title="enforced-test-check.ts"
+import { piCompact, start, textOf, toolCalls, user, type Program } from "./src/dsl";
 
-  let notes = "";
-  for (const step of steps) {
-    const subPrompt = `${task}\n\nOverall plan:\n${rawPlan}\n\nExecute ONLY this step: ${step}\nNotes so far:\n${notes}`;
-    const sub = await styles.pi!(subPrompt, run);
-    const lastReply = sub.messages.findLast((m) => m.role === "assistant");
-    const summary = lastReply ? JSON.stringify(lastReply.content).slice(0, 200) : "(no reply)";
-    notes += `\n- ${step} -> ${summary}`;
+const main: Program = async (task, run) => {
+  const session = start(task, run);
+  let history = [session.task];
+
+  for (let turn = 1; ; turn++) {
+    const reply = await session.query(history);
+    if (session.isOverflow(reply)) {
+      const smaller = await session.recover(history, turn, piCompact());
+      if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
+      history = smaller;
+      continue;
+    }
+
+    const results = await session.execute(reply, history, turn);
+    history = [...history, reply, ...results];
+
+    if (toolCalls(reply).length === 0) {
+      const check = await run.io.tool(
+        { type: "toolCall", id: `test-check-${turn}`, name: "bash", arguments: { command: "bun test" } },
+        { assistant: reply, messages: history },
+        run.signal,
+      );
+      if (!check.isError) return { messages: history, turns: turn, reason: "completed" };
+      history = [...history, user(`Tests failed:\n${textOf(check)}\nFix the failures and try again.`, history)];
+    }
+
+    history = await session.remember(history, turn, piCompact());
   }
-
-  const finalMessages = [
-    user(task),
-    handoffMessage("delegation-notes", `Completed by sub-agents:${notes}\nVerify and finish.`, []),
-  ];
-  return loop(
-    {
-      view: maskObservations({ keepLast: 5 }),
-      think: llm,
-      act: runTools(),
-      stop: noToolCalls,
-      remember: piCompact(),
-    },
-    finalMessages,
-    ctx,
-  );
 };
 
-export default planAndDelegate;
+export default main;
 ```
 
-直接通过 `dslh --program plan-and-delegate.ts --instruction task.md --cwd ./repo` 即可运行。
+```bash
+dslh --model anthropic/claude-sonnet-4-5 --program enforced-test-check.ts --instruction task.md --cwd ./repo
+```
+
+注意两点：`!check.isError` 只保证该命令返回成功退出码，并非通用正确性证明（测试本身可能遗漏边界）；在 `--replay` 匹配前缀时，`run.io.tool` 会直接返回录制结果而**不会在磁盘上重新执行测试**。
+
+## 串行执行工具调用
+
+`session.execute` 支持传入 `{ parallel: false }`，强制单条回复中的多个工具按顺序执行：
+
+```ts
+const results = await session.execute(reply, context, turn, { parallel: false });
+```
+
+## 单轮采样两个候选回复
+
+`session.query(context)` 不会提交轮次，因此可对同一 `context` 采样两次再择优执行（两次调用各自扣减 fuel，但 `session.execute` 仍只发出 1 条 `turn` 事件）：
+
+```ts
+const a = await session.query(context);
+const b = await session.query(context);
+if (session.isOverflow(a) || session.isOverflow(b)) {
+  const smaller = await session.recover(history, turn, piCompact());
+  if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
+  history = smaller;
+  continue;
+}
+const reply = toolCalls(a).length >= toolCalls(b).length ? a : b;
+const results = await session.execute(reply, context, turn);
+```
+
+## 循环前生成计划并置顶
+
+`session.ask(history, prompt)` 通过 `askInContext` 获取纯文本计划（禁工具、不发 `turn`），每轮拼在 `context` 头部；`session.remember` 可直接传数组：
+
+```ts
+const plan = await session.ask(history, "Before acting, write a short numbered plan. Do not call tools.");
+const planNote = handoffMessage("plan", `Your plan:\n${plan}`, []);
+// 循环内：
+const context = [planNote, ...(await session.view(history, turn, maskObservations({ keepLast: 8 })))];
+// ... query / execute / stop 之后：
+history = await session.remember(history, turn, [piCompact(), reflectOnErrors(3)]);
+```
+
+## 委派子任务给其他 `Program`
+
+内置 `styles` 都是 `Program`。透传同一个 `run` 即可共享 fuel、事件流与回放日志，只把简短摘要折回主线：
+
+```ts
+const rawPlan = await session.ask([session.task], "Write a numbered plan with at most 3 steps. Do not call tools.");
+let notes = "";
+for (const step of rawPlan.split("\n").filter((l) => /^\s*\d+[.)]/.test(l)).slice(0, 3)) {
+  const sub = await styles.pi!(`${task}\n\nExecute ONLY: ${step}\nNotes:${notes}`, run);
+  const last = sub.messages.findLast((m) => m.role === "assistant");
+  notes += `\n- ${step} -> ${last ? textOf(last).slice(0, 200) : "(no reply)"}`;
+}
+let history = [session.task, handoffMessage("delegation-notes", `Done:${notes}\nVerify and finish.`, [session.task])];
+// 随后照常进入主循环收尾
+```
+
+## 从 `agent(spec)` 迁移
+
+| 旧 `agent(spec)` 字段 | 显式 `start()` 对应写法 |
+| :--- | :--- |
+| `system` / `tools` / `window` | `start(task, run, { system, tools, window })` |
+| `agent(() => { ... })` 闭包状态 | `Program` 内的普通 `let` 变量 |
+| `init` | 循环前调用 `session.ask(history, prompt)` 或任意前置逻辑 |
+| `view` | `const context = await session.view(history, turn, rewrite)` |
+| `think` | `await session.query(context)`（或直接调 `run.io.llm`） |
+| `act` | `await session.execute(reply, context, turn, { parallel })` |
+| `stop` | `if (...) return { messages: history, turns: turn, reason: "completed" };` |
+| `remember` / 溢出恢复 | `session.remember(history, turn, rw)` 与 `session.recover(history, turn, rw)` |
+
+`agent(spec)` 与 `loop()` 仍作为可选兼容快捷方式保留，详见[核心 API 参考](./reference/agent-and-core)。

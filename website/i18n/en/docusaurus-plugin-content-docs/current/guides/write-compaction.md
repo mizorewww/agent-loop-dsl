@@ -5,6 +5,8 @@ title: Write Your Own Compaction
 description: Build a custom compaction step with defineCompaction, token triggers, LLM summaries, and runtime contracts.
 ---
 
+Define `const rewrite = rollingSummary()` outside your `Program` loop, then run `history = await session.remember(history, turn, rewrite)` after a nonterminal turn and `session.recover(history, turn, rewrite)` on overflow. It plugs in like any other `Rewrite` and can be wrapped with `bounded` if needed.
+
 Use `defineCompaction` to turn a message-rewriting function into a named compaction step with a trigger, automatic overflow activation, event logging, and runtime contract checks:
 
 ```ts title="rolling-summary.ts"

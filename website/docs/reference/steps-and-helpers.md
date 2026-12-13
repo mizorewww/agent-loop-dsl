@@ -5,6 +5,8 @@ title: Step 与辅助函数
 description: 全部内置 compaction step、loop step、工具集与消息辅助函数的参数与返回值参考。
 ---
 
+`agent(spec)` 是组装 `Program` 的简写，也可直接编写 `Program`。应用 `Rewrite` 时，`session.view` 仅作用于当前调用，`session.remember` 的结果赋给 `history` 后会影响后续轮次。
+
 以下所有 step 与辅助函数均由 `src/dsl.ts` 直接导出：
 
 ```ts

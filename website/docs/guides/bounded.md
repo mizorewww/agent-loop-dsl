@@ -5,6 +5,8 @@ title: 用 bounded() 限制上下文
 description: 为任意 compaction step 加上确定性的压缩后 token 上界。
 ---
 
+在 `Program` 循环外定义 `const rewrite = bounded(piCompact(), { limit: 0.75 })`，在未结束的轮次末执行 `history = await session.remember(history, turn, rewrite)`，溢出时调用 `session.recover(history, turn, rewrite)`。`0.75` 仅限制压缩后输出上限，不改变 `piCompact()` 触发条件。
+
 基于模型的 compaction 有可能压缩失败、在小窗口下重读过多大文件，或生成过长的摘要。用 `bounded()` 包裹任意 `Rewrite`，即可为压缩结果强制加上确定性的 token 上界：
 
 ```ts title="bounded-claude.ts"

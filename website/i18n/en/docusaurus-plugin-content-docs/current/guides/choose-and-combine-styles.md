@@ -2,116 +2,75 @@
 id: choose-and-combine-styles
 slug: /guides/choose-and-combine-styles
 title: Choose and Combine Styles
-description: Pick a built-in harness style, tune step parameters, and combine view and remember steps in TypeScript.
+description: Pick a built-in style, understand CLI overrides, and combine projection and compaction in one explicit TypeScript Program.
 ---
 
-A **style** is a `Program` built with `agent(spec)`. You can run any of the nine built-in styles from the CLI, tune its step options, or chain multiple steps across `view` and `remember`:
+Run any built-in style directly from the CLI (`--model` is required):
+
+```bash
+dslh --style codex --model anthropic/claude-sonnet-4-5 --instruction task.md --cwd ./repo --window 65536 --log runs/codex
+```
+
+Quick guide to the eleven built-in styles (see [Built-in Styles](../styles) for exact thresholds):
+
+- **Baselines**: `none` (zero-compaction control), `truncate` (zero-LLM truncation past 80% down to ~50%).
+- **Summary compaction**: `pi` (general default, incremental summary + newest ~20K), `codex` (user messages + handoff past 90%), `claude-code` (9-section summary + re-reads up to 5 recent files), `gemini-cli` (two-pass XML snapshot past 50%).
+- **View masking**: `swe-agent` (masks all but the last 5 tool outputs; models SWE-agent's `LastNObservations`, not `mini-swe-agent`), `swe-agent-bounded` (adds a per-turn `0.9 * window` cap).
+- **Composite & scripts**: `plan-execute` (initial plan + masking + `piCompact` + error nudges), `pi-codemode` / `swe-agent-codemode` (batch tool calls in QuickJS scripts).
+
+## Combine Masking and Compaction in One Explicit `Program`
+
+To combine steps, write an explicit `Program`: project a read-only per-turn `context` with `session.view`, and rewrite `history` via `session.remember` and `session.recover` (both accept a single `Rewrite` or a left-to-right `Rewrite[]`):
 
 ```ts title="hybrid-style.ts"
-import { agent, codexCompact, maskObservations, reflectOnErrors } from "./src/dsl";
-
-export default agent({
-  view: maskObservations({ keepLast: 6 }),
-  remember: [
-    codexCompact({ threshold: 0.85, maxTokens: 4_000 }),
-    reflectOnErrors(3),
-  ],
-});
-```
-
-## Pick a Built-in Style
-
-Pass `--style <name>` to `dslh` to run one of the built-in styles without writing any TypeScript:
-
-```bash
-dslh --style codex --instruction task.md --cwd ./repo --window 65536 --log runs/codex
-```
-
-Choose a starting style based on how you want history managed:
-
-- **`pi`**: Incremental summary near the window limit while keeping the newest ~20K tokens intact. Good general default.
-- **`swe-agent` / `swe-agent-bounded`**: Masks tool outputs older than the last 5 turns in `view` without deleting anything from history (`swe-agent-bounded` also caps each `view` projection at `0.9 * window` via `bounded()`).
-- **`codex`**: Replaces history past 90% of the window with preserved user messages plus a handoff summary.
-- **`claude-code`**: Summarizes into 9 sections near the window limit and re-reads up to 5 recently touched files from disk via `io.readFile`.
-- **`gemini-cli`**: Compresses the oldest 70% into a self-verified `<state_snapshot>` XML block once history passes 50% of the window.
-- **`plan-execute`**: Drafts a numbered plan before turn 1, pins it in `view`, masks older outputs, compacts with `piCompact`, and nudges after 3 consecutive tool errors.
-- **`pi-codemode` / `swe-agent-codemode`**: Pairs `pi` or `swe-agent` with `codemode({ mode: "only" })` so the model calls tools from JavaScript inside QuickJS.
-
-See [Built-in Styles](../styles) for the full comparison table and source definitions.
-
-## Tune Step Options
-
-Every built-in style is a one-line call to a step factory. Create a `.ts` file to override thresholds, token budgets, or summary caps:
-
-```ts title="tuned-claude.ts"
-import { agent, claudeCodeCompact } from "./src/dsl";
-
-export default agent({
-  window: 65_536,
-  remember: claudeCodeCompact({
-    maxFiles: 3,
-    fileChars: 12_000,
-    maxTokens: 3_000,
-  }),
-});
-```
-
-Note that `--window` and `--tools` on the `dslh` command line override `window` and `tools` in `AgentSpec`.
-
-## Combine `view` and `remember` Steps
-
-`init`, `view`, and `remember` each accept either a single `Rewrite` or an array `Rewrite[]`. Arrays execute left to right, passing each step's output as the next step's input:
-
-```ts title="layered-style.ts"
 import {
-  agent, bounded, maskObservations, piCompact, plan, reflectOnErrors, showPlan,
+  codexCompact, maskObservations, reflectOnErrors, start, toolCalls, type Program,
 } from "./src/dsl";
 
-export default agent(() => {
-  let currentPlan = "";
-  return {
-    init: plan((p) => { currentPlan = p; }),
-    view: [
-      maskObservations({ keepLast: 8 }),
-      showPlan(() => currentPlan),
-    ],
-    remember: [
-      bounded(piCompact({ reserve: 12_000, keepRecent: 16_000 }), { limit: 0.75 }),
-      reflectOnErrors(3),
-    ],
-  };
-});
+const mask = maskObservations({ keepLast: 6 });
+const afterTurn = [
+  codexCompact({ threshold: 0.85, maxTokens: 4_000 }),
+  reflectOnErrors(3),
+];
+
+const main: Program = async (task, run) => {
+  const session = start(task, run, { window: 65_536 });
+  let history = [session.task];
+
+  for (let turn = 1; ; turn++) {
+    const context = await session.view(history, turn, mask);
+    const reply = await session.query(context);
+    if (session.isOverflow(reply)) {
+      const smaller = await session.recover(history, turn, afterTurn);
+      if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
+      history = smaller;
+      continue;
+    }
+
+    const results = await session.execute(reply, context, turn);
+    history = [...history, reply, ...results];
+    if (toolCalls(reply).length === 0) {
+      return { messages: history, turns: turn, reason: "completed" };
+    }
+    history = await session.remember(history, turn, afterTurn);
+  }
+};
+
+export default main;
 ```
 
-In this configuration:
+- **Projection vs assignment**: `context` is used only for this turn's `query` and `execute`, leaving `history` untouched; `history` changes only when appending after `execute`, replacing after `recover`, or replacing after `remember`.
+- **Turns & stopping**: `query` does not commit a turn; `execute` emits one turn (even on text-only replies) and resets the consecutive overflow streak (at most `2` retries). `toolCalls(reply).length === 0` means only that the model stopped calling tools, not that the task is verified.
+- **Initial planning**: To draft a plan before the loop as in `plan-execute`, call `const plan = await session.ask(history, prompt)` (no tool use) and prepend `handoffMessage("plan", ...)` to `context`.
 
-1. `init` asks the model for a short plan once before turn 1.
-2. On every turn, `view` hides older tool outputs and prepends the plan for that model call only, leaving the stored transcript unchanged.
-3. After each non-final turn, `remember` runs `piCompact` wrapped in `bounded()`, then appends a reflection prompt if the last 3 tool results were errors.
+## Override Semantics and Optional Shortcut
 
-## Run Your Style File with `--program`
+- **`start` overrides**: CLI `--window` (`run.window`) and `--tools` (`run.tools`) override `options.window` and `options.tools` passed to `start(task, run, options)`.
+- **`remember` / `recover` overrides**: Both automatically wrap your rewrite (or the default identity rewrite) with CLI `--bounded` (`run.remember`), so even `none` can trim on overflow when `--bounded` is set.
+- **Optional shortcut**: For a standard single loop without custom branching, `agent({ window: 65_536, view: mask, remember: afterTurn })` is an optional shortcut with the same override behavior; use an explicit `Program` when you need custom control flow or local state.
 
-`dslh --program <file.ts>` supports two export conventions:
-
-1. **Default export** (when importing from a local checkout of the repository):
-
-   ```ts title="from-repo.ts"
-   import { agent, truncate } from "./src/dsl";
-   export default agent({ remember: truncate({ threshold: 0.8, target: 0.5 }) });
-   ```
-
-2. **`program(dsl)` factory** (works anywhere on disk with a compiled `dist/dslh` binary, since `dslh` injects the DSL module at runtime):
-
-   ```ts title="/tmp/standalone-style.ts"
-   export const program = (d: typeof import("./src/dsl")) =>
-     d.agent({
-       view: d.maskObservations({ keepLast: 4 }),
-       remember: d.codexCompact({ threshold: 0.85 }),
-     });
-   ```
-
-Run either file with:
+Run your file with `--program` (see [Quickstart](../quickstart) for standalone `program(dsl)` factory files outside the repo root):
 
 ```bash
-dslh --program /tmp/standalone-style.ts --instruction task.md --cwd ./repo
+dslh --program hybrid-style.ts --window 65536 --model anthropic/claude-sonnet-4-5 --instruction task.md --cwd ./repo
 ```

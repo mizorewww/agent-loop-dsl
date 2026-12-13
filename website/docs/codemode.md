@@ -5,7 +5,9 @@ title: 使用 Code Mode
 description: 让模型在 QuickJS 沙箱中编写 JavaScript 来批量调用、串联与过滤工具输出。
 ---
 
-在 **code mode** 下，模型不再每次只发一个 JSON 工具调用去执行 `bash`、`read`、`edit` 或 `write`，而是编写一段在 QuickJS WebAssembly 沙箱（`@earendil-works/pi-codemode`）中运行的 JavaScript 脚本。只有脚本主动输出或返回的内容才会进入对话 context：
+要在 `Program` 中直接启用代码模式，启动时调用 `start(task, run, { tools: codemode({ mode: "only" }) })` 即可。`Program` 主体无需改动，工具仅通过代码接口暴露。
+
+在 **code mode** 下，模型可以把多个工具调用写进一段在 QuickJS WebAssembly 沙箱（`@earendil-works/pi-codemode`）中运行的 JavaScript 脚本。只有脚本主动输出或返回的内容才会进入对话 context：
 
 ```ts title="codemode-agent.ts"
 import { agent, codemode, piCompact } from "./src/dsl";
@@ -19,7 +21,7 @@ export default agent({
 你可以通过命令行 `--tools` 为任意内置 style 开启 code mode，或直接使用内置的 `pi-codemode` 与 `swe-agent-codemode`：
 
 ```bash
-dslh --style pi --tools codemode-only --instruction task.md --cwd ./repo --log runs/cm
+dslh --style pi --tools codemode-only --model glm-5.3-flash --instruction task.md --cwd ./repo --log runs/cm
 ```
 
 ## 选择 `"only"` 或 `"on"` 模式

@@ -5,6 +5,8 @@ title: Bound the Context with bounded()
 description: Enforce a deterministic post-compaction token ceiling on any compaction step.
 ---
 
+Define `const rewrite = bounded(piCompact(), { limit: 0.75 })` outside your `Program` loop, then run `history = await session.remember(history, turn, rewrite)` after a nonterminal turn and `session.recover(history, turn, rewrite)` on overflow. The `0.75` limit caps only the post-compaction output without changing when `piCompact()` triggers.
+
 LLM-based compactions can occasionally fail to shrink context, re-attach large files that exceed small windows, or throw an API error. Wrap any `Rewrite` in `bounded()` to enforce a deterministic post-compaction ceiling:
 
 ```ts title="bounded-claude.ts"

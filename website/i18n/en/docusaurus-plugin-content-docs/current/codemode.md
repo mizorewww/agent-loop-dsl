@@ -5,7 +5,9 @@ title: Use Code Mode
 description: Let the model batch, chain, and filter tool calls inside a QuickJS sandbox.
 ---
 
-In **code mode**, instead of calling `bash`, `read`, `edit`, and `write` one JSON tool call at a time, the model writes a JavaScript snippet executed inside a QuickJS WebAssembly sandbox (`@earendil-works/pi-codemode`). Only what the script prints or returns enters the conversation history:
+To enable code mode directly in a `Program`, launch it with `start(task, run, { tools: codemode({ mode: "only" }) })`. The `Program` body stays unchanged, and tools are exposed only through the code interface.
+
+In **code mode**, the model can combine several tool calls in a JavaScript snippet executed inside a QuickJS WebAssembly sandbox (`@earendil-works/pi-codemode`). Only what the script prints or returns enters the conversation history:
 
 ```ts title="codemode-agent.ts"
 import { agent, codemode, piCompact } from "./src/dsl";
@@ -19,7 +21,7 @@ export default agent({
 Enable code mode on any built-in style from the CLI with `--tools`, or use the built-in `pi-codemode` and `swe-agent-codemode` styles:
 
 ```bash
-dslh --style pi --tools codemode-only --instruction task.md --cwd ./repo --log runs/cm
+dslh --style pi --tools codemode-only --model glm-5.3-flash --instruction task.md --cwd ./repo --log runs/cm
 ```
 
 ## Choose `"only"` vs `"on"`

@@ -5,6 +5,8 @@ title: Steps and Helpers
 description: Complete parameter and return-type reference for all built-in steps, compaction combinators, and library helpers.
 ---
 
+`agent(spec)` is a shorthand for assembling a `Program`, or you can write a `Program` directly. When applying a `Rewrite`, `session.view` scopes it to the current call, while `session.remember` returns a new working history to assign to `history`.
+
 Every step and helper below is exported directly from `src/dsl.ts`:
 
 ```ts

@@ -5,6 +5,8 @@ title: 编写自定义 Compaction
 description: 使用 defineCompaction、token 触发器、模型摘要辅助函数与运行时契约编写自己的 compaction step。
 ---
 
+在 `Program` 循环外定义 `const rewrite = rollingSummary()`，在未结束的轮次末执行 `history = await session.remember(history, turn, rewrite)`，溢出时调用 `session.recover(history, turn, rewrite)`。它与其他 `Rewrite` 用法相同，也可按需用 `bounded` 包装。
+
 使用 `defineCompaction` 可以把任意消息改写函数包装为具名 compaction step，自动获得条件触发、窗口溢出兜底触发、结构化事件日志以及运行时契约检查：
 
 ```ts title="rolling-summary.ts"

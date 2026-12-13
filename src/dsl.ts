@@ -1,6 +1,7 @@
 /** Everything a program needs, in one namespace (also handed to `--program` files as `program(dsl)`). */
 export * from "./core/types";
 export * from "./core/run";
+export { start, type Session, type SessionOptions } from "./session";
 export * from "./loop";
 export * from "./agent";
 export * from "./lib/msg";

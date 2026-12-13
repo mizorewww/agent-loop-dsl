@@ -21,7 +21,7 @@ export type ToolResult = ToolResultMessage & { structuredContent?: unknown };
 /** A world tool as the program sees it: its declaration plus how it may run. */
 export type ToolInfo = Pick<AgentTool<any>, "name" | "description" | "parameters" | "outputSchema" | "executionMode">;
 
-/** The world: the only things a program can do. Every call burns fuel and is recorded. */
+/** External operations that guard() can meter and record. */
 export interface World {
   llm(req: LLMRequest, signal?: AbortSignal): Promise<AssistantMessage>;
   tool(call: ToolCall, ctx: ToolContext, signal?: AbortSignal): Promise<ToolResult>;
@@ -32,6 +32,8 @@ export interface World {
   tools: readonly ToolInfo[];
   /** The reasoning level the world applies to every model call (unset: per request). */
   thinking?: string;
+  /** Optional world-specific context overflow check (adapter boundary; defaults to pi-ai when omitted). */
+  isOverflow?(reply: AssistantMessage): boolean;
 }
 
 export type Event =

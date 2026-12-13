@@ -1,7 +1,7 @@
+import { isContextOverflow } from "../../core/overflow";
 import {
   defineCompaction, estimate, extractXmlTag, inContextRequest, pastWindow, splitByTokens, summarize, summaryText,
 } from "../../lib/compaction";
-import { isContextOverflow } from "@earendil-works/pi-ai";
 import { handoffMessage } from "../../lib/msg";
 
 // Condensed from gemini-cli's compression prompt and its two-pass (generate, then verify) flow.
@@ -36,10 +36,10 @@ export const geminiCompact = ({ threshold = 0.5, preserve = 0.3, maxTokens = und
     if (ctx.overflow) return outOfBand();
     const ask = inContextRequest(old, `${anchor}\n\nFirst, reason in your scratchpad. Then, generate the updated <state_snapshot>.`, ctx, SYSTEM, cap);
     const first = await ctx.io.llm(ask, ctx.signal);
-    if (isContextOverflow(first, ctx.io.model.contextWindow)) return outOfBand();
+    if (isContextOverflow(first, ctx.io)) return outOfBand();
     const draft = summaryText(first, "snapshot", cap);
     const second = await ctx.io.llm(inContextRequest([...ask.messages, first], VERIFY, ctx, SYSTEM, cap), ctx.signal);
-    if (isContextOverflow(second, ctx.io.model.contextWindow)) return wrap(unwrap(draft));
+    if (isContextOverflow(second, ctx.io)) return wrap(unwrap(draft));
     return wrap(unwrap(summaryText(second, "snapshot", cap)) || unwrap(draft));
   },
 });

@@ -15,7 +15,7 @@ const finished = (e: IOLog[number]) => e.done ?? (e.kind === "read" || e.res !==
 
 /**
  * Wrap the world with fuel, recording, replay and typed events.
- * - Every call burns one unit of fuel, so every program terminates.
+ * - Each model, tool, file read or script call costs one unit. Fuel does not bound arbitrary TypeScript.
  * - A replay serves recorded results while requests match, then goes live. Unfinished entries (from a run cut off
  *   mid-call) never match.
  * - Each call reserves its log slot when it starts, so parallel tool calls replay in a stable order.
@@ -61,6 +61,7 @@ export function guard(world: World, o: { fuel: number; emit?: (e: Event) => void
     model: world.model,
     tools: world.tools,
     ...(world.thinking === undefined ? {} : { thinking: world.thinking }),
+    ...(world.isOverflow ? { isOverflow: world.isOverflow.bind(world) } : {}),
     emit,
     async llm(req, signal) {
       const { res, replayed } = await call("llm", req, () => world.llm(req, signal));

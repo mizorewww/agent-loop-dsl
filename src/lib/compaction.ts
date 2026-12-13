@@ -7,9 +7,10 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import {
-  contentText, createAssistantMessageEventStream, getSystemMessageText, isContextOverflow, type AssistantMessage,
+  contentText, createAssistantMessageEventStream, getSystemMessageText, type AssistantMessage,
 } from "@earendil-works/pi-ai";
 import { estimateContextTokens, estimateMessageTokens, estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
+import { isContextOverflow } from "../core/overflow";
 import { OutOfFuel } from "../core/run";
 import type { AgentMessage, Ctx, Messages, Rewrite } from "../core/types";
 import { stampAfter, user } from "./msg";
@@ -202,7 +203,7 @@ export const inContextRequest = (msgs: Messages, prompt: string, ctx: Ctx, syste
 export async function askInContext(msgs: Messages, prompt: string, ctx: Ctx, o: { system?: string } & SummaryCap = {}): Promise<string> {
   if (ctx.overflow) return summarize(msgs, prompt, ctx, o);
   const reply = await ctx.io.llm(inContextRequest(msgs, prompt, ctx, o.system, o), ctx.signal);
-  if (isContextOverflow(reply, ctx.io.model.contextWindow)) return summarize(msgs, prompt, ctx, o);
+  if (isContextOverflow(reply, ctx.io)) return summarize(msgs, prompt, ctx, o);
   return summaryText(reply, "summary", o) || summarize(msgs, prompt, ctx, o);
 }
 

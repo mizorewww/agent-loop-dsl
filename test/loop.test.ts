@@ -4,7 +4,7 @@ import { defineCompaction } from "../src/lib/compaction";
 import { truncate } from "../src/steps/compaction/truncate";
 import { textOf } from "../src/lib/msg";
 import type { Messages } from "../src/core/types";
-import { assistant, fakeIO, run } from "./fake";
+import { assistant, fakeIO, fakeWorld, run } from "./fake";
 
 describe("loop", () => {
   test("stop is checked before remember: the final turn is never compacted", async () => {
@@ -43,6 +43,18 @@ describe("loop", () => {
     expect(r.reason).toBe("completed");
     expect(o.compactions().length).toBe(1); // forced although under the threshold
     expect(r.messages.some((m) => m.role === "assistant" && m.stopReason === "error")).toBe(false);
+  });
+
+  test("guard delegates overflow detection to the original world", async () => {
+    const world = {
+      ...fakeWorld({ turns: 0 }),
+      rejectRequest: true,
+      isOverflow() { return this.rejectRequest; },
+    };
+    const { io } = fakeIO({ world });
+    const result = await run(agent({}), "task", io);
+    expect(result.reason).toBe("context_overflow");
+    expect(result.messages).toHaveLength(1);
   });
 
   test("an overflow that nothing can shrink ends the run", async () => {

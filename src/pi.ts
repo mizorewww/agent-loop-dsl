@@ -10,7 +10,7 @@
 import { runToolCall, type AgentTool } from "@earendil-works/pi-agent-core";
 import {
   calculateCost, contentText, createProvider, envApiKeyAuth, isContextOverflow, retryAssistantCall,
-  type Api, type Model, type Models, type ModelThinkingLevel, type MutableModels, type ThinkingLevelMap, type RetryCallbacks, type RetryPolicy,
+  type Api, type AssistantMessage, type Model, type Models, type ModelThinkingLevel, type MutableModels, type ThinkingLevelMap, type RetryCallbacks, type RetryPolicy,
   type ToolResultMessage,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
@@ -136,11 +136,13 @@ export function withThinking(options: LLMOptions | undefined, thinking: ModelThi
 export function piWorld(o: PiWorldOptions): World {
   const tools = createCodingTools(o.cwd) as AgentTool<any>[];
   const reader = createReadTool(o.cwd);
+  const isOverflow = (reply: AssistantMessage) => isContextOverflow(reply, o.model.contextWindow);
 
   return {
     model: o.model,
     tools,
     ...(o.thinking === undefined ? {} : { thinking: o.thinking }),
+    isOverflow,
 
     async llm(req, signal) {
       const context = { systemPrompt: req.system, messages: convertToLlm(req.messages), tools: req.tools };
@@ -148,7 +150,7 @@ export function piWorld(o: PiWorldOptions): World {
         () => o.models.completeSimple(o.model, context, { ...withThinking(req.options, o.thinking), signal, timeoutMs: o.timeoutMs, maxRetries: 0 }),
         o.retry ?? DEFAULT_RETRY, signal, { onRetryScheduled: o.onRetry });
       if (reply.stopReason === "aborted") throw signal?.reason ?? new Error("model call aborted");
-      if (reply.stopReason === "error" && !isContextOverflow(reply, o.model.contextWindow)) throw new Error(`model error: ${reply.errorMessage}`);
+      if (reply.stopReason === "error" && !isOverflow(reply)) throw new Error(`model error: ${reply.errorMessage}`);
       if (!reply.usage.cost.total) reply.usage.cost = calculateCost(o.model, reply.usage);
       return reply;
     },

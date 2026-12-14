@@ -1,28 +1,27 @@
 import type { Program } from "../core/types";
 import { start } from "../session";
-import { handoffMessage, toolCalls } from "../lib/msg";
+import { toolCalls } from "../lib/msg";
 import { maskObservations } from "../steps/compaction/mask-observations";
 import { piCompact } from "../steps/compaction/pi";
 import { reflectOnErrors } from "../steps/remember/reflect-on-errors";
-
-const PLAN_PROMPT = "Before acting, write a short numbered plan. Do not call tools.";
+import { PLAN_PROMPT } from "../steps/init/plan";
+import { showPlan } from "../steps/view/show-plan";
 
 /** Plan first and keep the plan in view; mask old outputs; pi-compact; nudge after 3 tool errors in a row. */
 const planExecute: Program = async (task, run) => {
-  const session = start(task, run);
+  const session = start(task, run, {
+    remember: [piCompact(), reflectOnErrors(3)],
+  });
   let history = [session.task];
 
   const plan = await session.ask(history, PLAN_PROMPT);
-  const mask = maskObservations({ keepLast: 8 });
-  const remember = [piCompact(), reflectOnErrors(3)];
+  const view = [maskObservations({ keepLast: 8 }), showPlan(plan)];
 
   for (let turn = 1; ; turn++) {
-    const masked = await session.view(history, turn, mask);
-    const context = plan ? [handoffMessage("plan", `Your plan:\n${plan}`, []), ...masked] : masked;
-
+    const context = await session.view(history, turn, view);
     const reply = await session.query(context);
     if (session.isOverflow(reply)) {
-      const smaller = await session.recover(history, turn, remember);
+      const smaller = await session.recover(history, turn);
       if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
       history = smaller;
       continue;
@@ -34,7 +33,7 @@ const planExecute: Program = async (task, run) => {
       return { messages: history, turns: turn, reason: "completed" };
     }
 
-    history = await session.remember(history, turn, remember);
+    history = await session.remember(history, turn);
   }
 };
 

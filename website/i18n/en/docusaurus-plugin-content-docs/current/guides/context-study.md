@@ -59,7 +59,7 @@ The fake model does not enforce a provider limit, so baseline input can exceed t
 ## Where to make the next change
 
 - To change input or memory, swap `view` or `remember`. The [rolling summary](./write-compaction) returns the new history directly.
-- To decide whether masking saves a summary call, see the [hybrid policy](https://github.com/mizorewww/agent-loop-dsl/blob/main/examples/hybrid.ts). It stores masked results in history. On normal turns, it skips the summary if the masked estimate is at most 60% of the window. If the provider has reported overflow, it still tries to summarize an older prefix when one can be split off.
+- To decide whether masking saves a summary call, see the [hybrid policy](https://github.com/mizorewww/agent-loop-dsl/blob/main/examples/hybrid.ts). It stores masked results in history. It skips the summary if the masked estimate is at most 60% of the window.
 - To change which tools are offered, configure [`tools`](../codemode). To change sampling, order of execution, steering or stopping, [edit the loop](../changing-the-loop).
 
 ## When to write out the loop

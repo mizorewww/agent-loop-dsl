@@ -59,7 +59,7 @@ export const conditions = {
 ## 下一次研究该改哪里
 
 - 想改输入或记忆，先换 `view` 或 `remember`。[滚动摘要](./write-compaction)展示了如何直接返回新消息数组。
-- 想让遮盖节省摘要成本，参考[混合策略](https://github.com/mizorewww/agent-loop-dsl/blob/main/examples/hybrid.ts)。它把遮盖结果写回历史。正常轮次里，如果遮盖后估算用量降到窗口的 60% 以内，就省去摘要请求。如果服务商已经报告溢出，即使估算偏低，仍会尝试摘要可切出的旧消息。
+- 想让遮盖节省摘要成本，参考[混合策略](https://github.com/mizorewww/agent-loop-dsl/blob/main/examples/hybrid.ts)。它把遮盖结果写回历史。如果遮盖后估算用量降到窗口的 60% 以内，就省去摘要请求。
 - 想改工具暴露方式，调整 [`tools`](../codemode)。想改采样、执行顺序、人工干预或停止条件，直接[改循环](../changing-the-loop)。
 
 ## 什么时候值得展开循环

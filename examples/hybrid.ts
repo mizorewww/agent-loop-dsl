@@ -4,9 +4,9 @@ export const hybrid = compaction({
   name: "mask-then-summarize",
   when: windowUsed(0.8),
 
-  async rewrite(history, { window, overflow, summarize }) {
+  async rewrite(history, { window, summarize }) {
     const masked = maskOldResults(history, { keepLast: 5 });
-    if (!overflow && tokens(masked) <= window * 0.6) return masked;
+    if (tokens(masked) <= window * 0.6) return masked;
 
     const [task, ...work] = masked;
     const [older, recent] = splitByTokens(work, 16_000);

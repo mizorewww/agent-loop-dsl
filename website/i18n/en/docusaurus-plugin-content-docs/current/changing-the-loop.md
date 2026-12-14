@@ -2,7 +2,7 @@
 id: changing-the-loop
 slug: /changing-the-loop
 title: Change the Loop
-description: Modify start() loops directly — reminders vs enforced tests, sequential tools, sampling, upfront plans, delegation, and migrating from agent(spec).
+description: Modify start() loops directly — reminders vs enforced tests, steering and cancellation, sequential tools, sampling, upfront plans, delegation, and migrating from agent(spec).
 ---
 
 With `start()`, changing control flow takes only ordinary variables, `if` branches, and `await` calls (see [Concepts](./concepts) for the turn lifecycle).
@@ -71,6 +71,64 @@ dslh --model anthropic/claude-sonnet-4-5 --program enforced-test-check.ts --inst
 ```
 
 Two caveats: `!check.isError` confirms the command's exit status, not proof of overall correctness (a weak suite can still pass); under `--replay`, a matching recorded entry returns the saved result and **does not re-run tests on disk**.
+
+## Steer or cancel a running loop
+
+The model asks to read `a.ts` and `b.ts`. During the first read, the user adds “Compare the two files.” Let both reads finish so the model can use both results to answer the new request. That's **steering**. If the user presses Stop, the host sends a cancellation signal immediately. That's **abort**.
+
+Run the [offline demo](https://github.com/mizorewww/agent-loop-dsl/blob/main/examples/steering-demo.ts) from the repository root. The scripted model and tools need no API key.
+
+```bash
+bun examples/steering-demo.ts
+bun examples/steering-demo.ts --abort
+```
+
+The first command prints the message order in the second request. The final `user` message carries the new instruction.
+
+```text
+user → assistant → toolResult → toolResult → user
+```
+
+The second command cancels after the model requests the reads and before either starts. It prints `Tool calls started: 0`. The `--abort` flag belongs to the demo script.
+
+### Deliver one instruction on the next turn
+
+The host creates a queue and a controller for each run. The [example ReAct loop](https://github.com/mizorewww/agent-loop-dsl/blob/main/examples/steering.ts) defines its own third parameter, `inbox`.
+
+```ts
+const inbox: string[] = [];
+const controller = new AbortController();
+const running = react("Read a.ts and b.ts.", { io, signal: controller.signal }, inbox);
+
+// When the user sends another instruction
+inbox.push("Compare the two files.");
+
+const result = await running;
+```
+
+Look at two places in the loop. Before each `query`, take the oldest instruction. The previous turn has already finished `remember`, so the new message reaches the model intact.
+
+```ts
+const instruction = inbox.shift();
+if (instruction !== undefined) history = [...history, user(instruction, history)];
+```
+
+At the end of the turn, append the reply and the entire batch of tool results before deciding whether to stop. Even a text-only reply leaves the loop running if an instruction arrived during generation.
+
+```ts
+history = [...history, reply, ...results];
+if (toolCalls(reply).length === 0 && inbox.length === 0) {
+  return { messages: history, turns: turn, reason: "completed" };
+}
+```
+
+This timing follows Pi 1.8.0's [steering queue](https://github.com/earendil-works/pi/blob/v1.8.0/packages/agent/src/agent.ts#L308-L351) and [end-of-turn handling](https://github.com/earendil-works/pi/blob/v1.8.0/packages/agent/src/agent-loop.ts#L267-L310). Once the loop returns, adding to the queue has no effect until the host starts a new run.
+
+### Cancel work in progress
+
+When the user presses Stop, the host calls `controller.abort()`. The session passes `run.signal` to the model and tools. The loop also calls `signal?.throwIfAborted()` after `query` so a late model reply cannot start a batch of tools after cancellation.
+
+Cancellation rejects `running`. The host handles cancellation in `catch` and rethrows other errors. The set of `Result.reason` values stays the same. Tools already running can stop only as quickly as they respond to the signal. Completed writes stay on disk. To stop a write, request cancellation immediately. Queued instructions take effect on the next turn.
 
 ## Run Tool Calls Sequentially
 

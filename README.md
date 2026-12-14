@@ -39,6 +39,17 @@ Follow the normal path first. `query` asks the model for a reply. `execute` runs
 
 When the provider reports an input overflow, the loop skips tool execution. `recover` allows at most two consecutive retries and only if the history shrinks. Here there is no compaction policy, so recovery normally returns `undefined`. Try `--bounded 0.8` to enable a fallback.
 
+## Steer or stop a running loop
+
+In the [ReAct example](examples/steering.ts), a new instruction goes into a per-run queue. The current tool batch finishes, then the next request gets one queued message. A text-only reply ends the loop only when the queue is empty. To cancel the run, the caller uses `AbortController` through `run.signal`.
+
+Try [the offline demo](examples/steering-demo.ts) from the repository root. It uses a scripted model and tools.
+
+```bash
+bun examples/steering-demo.ts          # two read results, then the new instruction
+bun examples/steering-demo.ts --abort  # cancel before either read starts
+```
+
 ## What should the model see next?
 
 `history` carries messages between turns. `context` is what you send on this turn. You can change either with a `Rewrite`.

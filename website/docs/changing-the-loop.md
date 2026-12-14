@@ -2,7 +2,7 @@
 id: changing-the-loop
 slug: /changing-the-loop
 title: 改写 Loop
-description: 用 start() 直接改写循环：区分口头提醒与宿主强制测试、串行工具、多候选采样、前置计划、子 Agent 委派及 agent(spec) 迁移。
+description: 用 start() 直接改写循环：区分口头提醒与宿主强制测试、运行中追加指令或取消任务、串行工具、多候选采样、前置计划、子 Agent 委派及 agent(spec) 迁移。
 ---
 
 用 `start()` 编写循环时，改写控制流只需要普通变量、`if` 分支和 `await` 调用（基础结构见[核心概念](./concepts)）。
@@ -71,6 +71,64 @@ dslh --model anthropic/claude-sonnet-4-5 --program enforced-test-check.ts --inst
 ```
 
 注意两点：`!check.isError` 只保证该命令返回成功退出码，并非通用正确性证明（测试本身可能遗漏边界）；在 `--replay` 匹配前缀时，`run.io.tool` 会直接返回录制结果而**不会在磁盘上重新执行测试**。
+
+## 运行中追加指令或取消任务
+
+假设模型要读 `a.ts` 和 `b.ts`。读第一个文件时，用户补充说“比较这两个文件”。你希望模型拿到两份结果，再按新要求回答。这就是 **steering**。如果用户按下“停止”，宿主应立即发出取消信号，这就是 **abort**。
+
+在仓库根目录运行[离线示例](https://github.com/mizorewww/agent-loop-dsl/blob/main/examples/steering-demo.ts)。模型和工具都按脚本返回，无需 API 密钥。
+
+```bash
+bun examples/steering-demo.ts
+bun examples/steering-demo.ts --abort
+```
+
+第一条命令会打印第二次请求的消息顺序。最后一条 `user` 是补充指令。
+
+```text
+user → assistant → toolResult → toolResult → user
+```
+
+第二条命令在模型返回工具调用后、执行前取消，输出 `Tool calls started: 0`。`--abort` 是这个演示脚本的参数。
+
+### 把补充指令放到下一轮
+
+宿主为每次运行创建一个队列和一个取消控制器。下面的 `react` 是[示例中的 ReAct 循环](https://github.com/mizorewww/agent-loop-dsl/blob/main/examples/steering.ts)，第三个参数 `inbox` 由示例自己定义。
+
+```ts
+const inbox: string[] = [];
+const controller = new AbortController();
+const running = react("Read a.ts and b.ts.", { io, signal: controller.signal }, inbox);
+
+// 收到补充指令时调用
+inbox.push("Compare the two files.");
+
+const result = await running;
+```
+
+读循环时只需要看两处。每轮在 `query` 前按到达顺序取一条指令。此时上一轮的 `remember` 已经结束，这条新消息能原样进入请求。
+
+```ts
+const instruction = inbox.shift();
+if (instruction !== undefined) history = [...history, user(instruction, history)];
+```
+
+轮末先把回复和整批工具结果写入历史，再判断是否结束。即使模型只回复了文本，生成期间收到的指令也会让循环继续。
+
+```ts
+history = [...history, reply, ...results];
+if (toolCalls(reply).length === 0 && inbox.length === 0) {
+  return { messages: history, turns: turn, reason: "completed" };
+}
+```
+
+这个时机参考了 Pi 1.8.0 的[指令队列](https://github.com/earendil-works/pi/blob/v1.8.0/packages/agent/src/agent.ts#L308-L351)和[轮末处理](https://github.com/earendil-works/pi/blob/v1.8.0/packages/agent/src/agent-loop.ts#L267-L310)。循环返回后再往队列里写入消息不会唤醒它，宿主需要发起下一次运行。
+
+### 取消正在进行的工作
+
+用户按下“停止”时，宿主调用 `controller.abort()`。`start` 把 `run.signal` 传给模型和工具。循环也在 `query` 返回后调用 `signal?.throwIfAborted()`，这样即使模型在取消后仍返回了工具调用，循环也不会启动这批工具。
+
+取消时，`await running` 会抛出异常。宿主在 `catch` 中处理取消，其他错误继续向外抛出。`Result.reason` 的取值保持不变。已经启动的工具何时停止取决于它是否响应信号，已经写入的文件也不会自动回滚。需要停止写入时应立即取消，排队的补充指令要到下一轮才会生效。
 
 ## 串行执行工具调用
 

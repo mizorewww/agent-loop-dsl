@@ -95,7 +95,6 @@ dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|swe-agent-b
 - **`"read"`**：`{ path, ok, replayed }`
 - **`"retry"`**：`{ attempt, max, delayMs, error }`（`retryAssistantCall` 调度的网络重试事件）
 - **`"compaction"`**：`{ type: "compaction", name, phase, turn, before, after, next, window, msgsBefore, msgsAfter, error? }`（为控制行体积，`events.jsonl` 中省去了完整 `messages` 数组；当 `phase === "remember"` 且未报错时，完整快照会作为 `"dslh.compaction"` 条目写入 `session/*.jsonl`）
-- **`"compaction-violation"`**：`{ type: "compaction-violation", name, phase, turn, kind: "no-shrink" | "thrash", before, after, overhead, trigger, margin, window }`（`before` 与 `after` 均为 `messageTokens`；未配置 token 触发线时 `trigger` 为 `null`）
 - **`"bounded-fallback"`**：`{ name, phase, turn, before, after, overhead, limit, window, exceeded }`（`before` 与 `after` 为 `messageTokens + overhead`；`remember` 阶段的完整消息快照同样写入 `session/*.jsonl`）
 - **`"error"`**：`{ error }`（顶层捕获到致命异常时写出）
 
@@ -118,13 +117,11 @@ dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|swe-agent-b
   - `llmMs`、`toolMs` (`number`)：模型与工具报告的执行毫秒数总和。
   - `cost` (`number`)：按 `pi-ai` `calculateCost` 累加的美元花费（接口模型按 `DSLH_MODEL_PRICE_*` 计价，未配置单价时为 `0`；`analysis/summarize.py` 可用 `--price-*` 或同名环境变量重新核算）。
   - `tokens`：`{ input, output, cacheRead, cacheWrite, total }` 累计 token 用量。
-- **Compaction 与契约汇总**：
+- **压缩与窗口用量**：
   - `compactionCount` (`number`)：`compactions` 数组长度（统计 `remember` 与 `init` 阶段，不含 `view`）。
   - `compactions` (`Array`)：所有非 `view` 阶段的 `compaction` 事件明细（不含 `messages`）。
   - `projections` (`number`)：`phase === "view"` 期间发出的 `compaction` 事件总次数。
   - `contracts`：
-    - `violations`：`{ "no-shrink": number, thrash: number }`（非 `view` 阶段违约次数）
-    - `viewViolations`：`{ "no-shrink": number, thrash: number }`（`view` 阶段违约次数）
     - `boundedFallbacks` (`number`)：非 `view` 阶段触发 `bounded-fallback` 的次数。
     - `boundedExceeded` (`number`)：非 `view` 阶段 `bounded-fallback` 中 `exceeded: true` 的次数。
     - `viewBoundedFallbacks` (`number`)：`view` 阶段触发 `bounded-fallback` 的次数。

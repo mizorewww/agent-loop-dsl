@@ -51,7 +51,6 @@ When `r`'s output exceeds `limit`, `bounded()` discards `r`'s oversized output a
 2. It appends the longest suffix of whole turns from the input (starting at a non-`toolResult` message so tool calls and results stay paired) that fits within `limit - overhead`.
 3. If even the newest single turn is too large (for example, `bash` printed a 200 KB log), it keeps that newest turn and binary-searches the largest equal character cap across its `toolResult` messages that fits inside the budget. Keeping the truncated newest turn prevents the model from losing all memory of its last command and running the same command again.
 
-For the exact conditions under which `size(bounded(r)(msgs)) <= limit` holds for arbitrary `r`, see [Theory](../theory#compaction-contracts-and-bounded).
 
 ## Provide a Custom `Fallback`
 

@@ -31,7 +31,7 @@ Vercel AI SDK 提供了 [`HarnessAgent`](https://ai-sdk.dev/docs/ai-sdk-harnesse
 
 - **观测遮盖与模型摘要对比**：[*The Complexity Trap*](https://arxiv.org/abs/2508.21433) 在 SWE-bench Verified 上对比了观测遮盖与 LLM 摘要，指出环境工具输出占每轮 token 的 80% 以上；仅遮盖旧工具输出就能省下一半以上成本，且解题率与模型摘要持平。本库内置的 `maskObservations` 与 `truncate` 即作为确定性基线与之对应。
 - **主动记忆工具与子轨迹折叠**：[MemGPT](https://arxiv.org/abs/2310.08560) 把外部存储换页做成工具交由模型主动调用，[SelfCompact](https://arxiv.org/abs/2606.23525) 为压缩工具引入评分准则。[Recursive Language Models (RLM)](https://arxiv.org/abs/2512.24601) 将长输入放进 REPL 变量由代码按需切片读取，思路与本库的 `codemode` 相近。[Context-Folding](https://arxiv.org/abs/2510.11967) 与 [AgentFold](https://arxiv.org/abs/2510.24699) 训练模型派生子轨迹并仅把精简结论折回主线，对应[改写 Loop](./changing-the-loop)中的 `planAndDelegate` `Program` 模式。
-- **反事实重放与摘要校验**：[ACON](https://arxiv.org/abs/2510.00615) 对比完整上下文成功与压缩后失败的成对轨迹来提炼压缩准则，[ACE](https://arxiv.org/abs/2510.04618) 分析了反复重写摘要引发的上下文坍缩。[PAIR](https://arxiv.org/abs/2609.36526) 与 [TRACE](https://arxiv.org/abs/2608.06503) 从单次压缩前后的同一状态分叉续跑以优化提示词，[Source-Judged Compaction (SJC)](https://arxiv.org/abs/2610.20927) 则过滤掉摘要中缺乏原文依据的句子。本库的 `IOLog` 前缀回放（`--replay`）与 `compaction-violation` 事件可以直接在 TypeScript 策略上复用分叉前的 `run.io` 轨迹（注意 `--replay` 不会自动复现前期工具调用改过的磁盘文件，若分叉后需要继续在线改文件，需自行准备对应的工作区状态）。
+- **反事实重放与摘要校验**：[ACON](https://arxiv.org/abs/2510.00615) 对比完整上下文成功与压缩后失败的成对轨迹来提炼压缩准则，[ACE](https://arxiv.org/abs/2510.04618) 分析了反复重写摘要引发的上下文坍缩。[PAIR](https://arxiv.org/abs/2609.36526) 与 [TRACE](https://arxiv.org/abs/2608.06503) 从单次压缩前后的同一状态分叉续跑以优化提示词，[Source-Judged Compaction (SJC)](https://arxiv.org/abs/2610.20927) 则过滤掉摘要中缺乏原文依据的句子。本库的 `IOLog` 前缀回放（`--replay`）可以直接在 TypeScript 策略上复用分叉前的 `run.io` 轨迹（注意 `--replay` 不会自动复现前期工具调用改过的磁盘文件，若分叉后需要继续在线改文件，需自行准备对应的工作区状态）。
 
 ## Agent 循环搜索与自我改写
 

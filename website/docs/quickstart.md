@@ -76,7 +76,7 @@ printf 'Fix the bug in math.js so add(2, 3) returns 5. Verify with bun -e.\n' > 
 [dslh] llm in=219 out=75 calls=1 1032ms
 [dslh] tool bash 19ms
 [dslh] llm in=197 out=79 calls=0 732ms
-[dslh] exit=completed turns=4 llm=4 tools=3 compactions=0 violations=0/0(no-shrink/thrash)
+[dslh] exit=completed turns=4 llm=4 tools=3 compactions=0
 ```
 
 当模型返回的工具调用数为 `0`（`calls=0`）时，loop 以 `exit=completed` 结束并返回退出码 `0`。注意 `completed` 只表示模型不再请求工具，不代表任务结果已经自动验证通过；如需强制检查，可在自定义 `Program` 的退出分支中自行验证。
@@ -85,7 +85,7 @@ printf 'Fix the bug in math.js so add(2, 3) returns 5. Verify with bun -e.\n' > 
 
 传入 `--log /tmp/demo-log` 后，该目录下会生成三类文件：
 
-- `events.jsonl`：每行一条 JSON 事件（涵盖 `start`、`llm`、`tool`、`codemode`、`read`、`retry`、`compaction`、`compaction-violation`、`bounded-fallback`、`error`），字段 `t` 为自启动以来的相对毫秒数。
+- `events.jsonl`：每行一条 JSON 事件（涵盖 `start`、`llm`、`tool`、`codemode`、`read`、`retry`、`compaction`、`bounded-fallback`、`error`），字段 `t` 为自启动以来的相对毫秒数。
 - `summary.json`：进程退出时写出的整次运行统计指标。
 - `session/*.jsonl`：采用 `pi` 会话格式保存的完整消息历史与每次 compaction 后的快照。
 
@@ -136,8 +136,6 @@ printf 'Fix the bug in math.js so add(2, 3) returns 5. Verify with bun -e.\n' > 
   "compactions": [],
   "projections": 0,
   "contracts": {
-    "violations": { "no-shrink": 0, "thrash": 0 },
-    "viewViolations": { "no-shrink": 0, "thrash": 0 },
     "boundedFallbacks": 0,
     "boundedExceeded": 0,
     "viewBoundedFallbacks": 0,

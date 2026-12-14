@@ -47,9 +47,9 @@
     "message": "Reference",
     "description": "The label of footer link with label=API 参考 linking to /docs/reference/agent-and-core"
   },
-  "link.item.label.理论边界与契约": {
-    "message": "Theory",
-    "description": "The label of footer link with label=理论边界与契约 linking to /docs/theory"
+  "link.item.label.如何度量上下文": {
+    "message": "Measuring context",
+    "description": "The label of footer link with label=如何度量上下文 linking to /docs/theory"
   },
   "link.item.label.实验设计与进展": {
     "message": "Experiments",

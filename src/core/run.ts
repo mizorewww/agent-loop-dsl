@@ -124,9 +124,8 @@ export function tally() {
     tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
     compactions: [] as Omit<Extract<Event, { type: "compaction" }>, "messages">[],
     projections: 0,
-    /** Compaction contracts (remember phase; view projections are counted in `projections` only). */
+    /** Window use after history rewrites and optional bounded fallbacks. */
     contracts: {
-      violations: { "no-shrink": 0, thrash: 0 }, viewViolations: { "no-shrink": 0, thrash: 0 },
       boundedFallbacks: 0, boundedExceeded: 0, viewBoundedFallbacks: 0,
       /** Context after each remember compaction (after bounded's fallback, if any), as a fraction of the window:
        *  messageTokens + overhead, the size the next turn measures (see `defineCompaction`). */
@@ -159,8 +158,6 @@ export function tally() {
       const { messages: _, ...rest } = e;
       if (e.phase === "view") s.projections++; else s.compactions.push(rest);
       if (e.phase === "remember" && !e.error) post(e.turn, e.next / e.window, false);
-    } else if (e.type === "compaction-violation") {
-      (e.phase === "view" ? s.contracts.viewViolations : s.contracts.violations)[e.kind]++;
     } else if (e.type === "bounded-fallback") {
       if (e.phase === "view") s.contracts.viewBoundedFallbacks++;
       else { s.contracts.boundedFallbacks++; if (e.exceeded) s.contracts.boundedExceeded++; post(e.turn, e.after / e.window, true); }

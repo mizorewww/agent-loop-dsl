@@ -45,7 +45,7 @@ export interface CompactionPolicy extends Omit<CompactionSpec, "rewrite"> {
   rewrite(history: Messages, context: CompactionContext): Messages | Promise<Messages>;
 }
 
-/** Reuse the same triggers, diagnostics, recovery and accounting as a low-level rewrite. */
+/** Bind message operations to the history being rewritten. */
 export function compaction({ rewrite, ...spec }: CompactionPolicy): Rewrite {
   return defineCompaction({
     ...spec,

@@ -4,7 +4,7 @@ import { $ } from "bun";
 import { agent } from "../src/agent";
 import { tally, type IOLog } from "../src/core/run";
 import type { Ctx, Event, Messages, Rewrite } from "../src/core/types";
-import { defineCompaction, messageTokens, overWindow, tokens } from "../src/lib/compaction";
+import { defineCompaction, messageTokens, tokens } from "../src/lib/compaction";
 import { handoffMessage, textOf, user } from "../src/lib/msg";
 import { bounded } from "../src/steps/compaction/bounded";
 import { piCompact } from "../src/steps/compaction/pi";

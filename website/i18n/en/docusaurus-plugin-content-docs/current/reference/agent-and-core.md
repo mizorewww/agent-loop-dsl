@@ -80,19 +80,6 @@ type Event =
       error?: string;
     }
   | {
-      type: "compaction-violation";
-      name: string;
-      phase: Phase;
-      turn: number;
-      kind: "no-shrink" | "thrash";
-      before: number;
-      after: number;
-      overhead: number;
-      trigger: number | null;
-      margin: number;
-      window: number;
-    }
-  | {
       type: "bounded-fallback";
       name: string;
       phase: Phase;

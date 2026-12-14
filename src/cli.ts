@@ -101,8 +101,6 @@ function onEvent(e: Event) {
     const { messages, ...rest } = e;
     log("compaction", rest, `${e.name} (${e.phase}) ${e.before} -> ${e.after} tokens${e.error ? ` FAILED: ${e.error}` : ""}`);
     if (e.phase === "remember" && !e.error) transcript((s) => s.appendCustomEntry("dslh.compaction", { ...rest, messages }));
-  } else if (e.type === "compaction-violation") {
-    log("compaction-violation", { ...e }, `${e.name} ${e.kind}: ${e.before} -> ${e.after} tokens (trigger ${e.trigger ?? "-"}, margin ${e.margin})`);
   } else if (e.type === "bounded-fallback") {
     const { messages, type: _, ...rest } = e;
     log("bounded-fallback", rest, `${e.before} -> ${e.after} tokens (limit ${Math.round(e.limit)})${e.exceeded ? " EXCEEDED: pinned content is over the limit" : ""}`);
@@ -157,6 +155,6 @@ try {
   };
   if (logDir) writeFileSync(`${logDir}/summary.json`, JSON.stringify(summary, null, 2));
   if (a.record) writeFileSync(a.record, JSON.stringify(record));
-  console.error(`[dslh] exit=${exit} turns=${summary.turns} llm=${stats.llmCalls} tools=${stats.toolCalls} compactions=${stats.compactions.length} violations=${stats.contracts.violations["no-shrink"]}/${stats.contracts.violations.thrash}(no-shrink/thrash)${stats.contracts.boundedFallbacks ? ` fallbacks=${stats.contracts.boundedFallbacks}` : ""}${stats.codemode.scripts ? ` scripts=${stats.codemode.scripts} nested=${stats.codemode.nestedCalls}` : ""}`);
+  console.error(`[dslh] exit=${exit} turns=${summary.turns} llm=${stats.llmCalls} tools=${stats.toolCalls} compactions=${stats.compactions.length}${stats.contracts.boundedFallbacks ? ` fallbacks=${stats.contracts.boundedFallbacks}` : ""}${stats.codemode.scripts ? ` scripts=${stats.codemode.scripts} nested=${stats.codemode.nestedCalls}` : ""}`);
   process.exit(code);
 }

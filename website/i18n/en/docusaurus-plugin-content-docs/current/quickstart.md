@@ -76,7 +76,7 @@ Run `./dist/dslh` (or `bun src/cli.ts`) with `--style pi`:
 [dslh] llm in=219 out=75 calls=1 1032ms
 [dslh] tool bash 19ms
 [dslh] llm in=197 out=79 calls=0 732ms
-[dslh] exit=completed turns=4 llm=4 tools=3 compactions=0 violations=0/0(no-shrink/thrash)
+[dslh] exit=completed turns=4 llm=4 tools=3 compactions=0
 ```
 
 When the model replies with zero tool calls (`calls=0`), the loop ends with `exit=completed` and exit code `0`. Note that `completed` only means the model stopped requesting tools, not that the fix was automatically verified — add your own check before returning in a custom `Program` if you require verification.
@@ -85,7 +85,7 @@ When the model replies with zero tool calls (`calls=0`), the loop ends with `exi
 
 Passing `--log /tmp/demo-log` writes three artifacts:
 
-- `events.jsonl`: one JSON line per event (`start`, `llm`, `tool`, `codemode`, `read`, `retry`, `compaction`, `compaction-violation`, `bounded-fallback`, `error`), stamped with elapsed milliseconds `t`.
+- `events.jsonl`: one JSON line per event (`start`, `llm`, `tool`, `codemode`, `read`, `retry`, `compaction`, `bounded-fallback`, `error`), stamped with elapsed milliseconds `t`.
 - `summary.json`: run-level totals written when the process exits.
 - `session/*.jsonl`: full message transcript and compaction snapshots in `pi` session format.
 
@@ -136,8 +136,6 @@ Inspect `summary.json`:
   "compactions": [],
   "projections": 0,
   "contracts": {
-    "violations": { "no-shrink": 0, "thrash": 0 },
-    "viewViolations": { "no-shrink": 0, "thrash": 0 },
     "boundedFallbacks": 0,
     "boundedExceeded": 0,
     "viewBoundedFallbacks": 0,

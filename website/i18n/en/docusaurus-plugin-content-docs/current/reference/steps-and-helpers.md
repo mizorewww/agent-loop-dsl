@@ -79,7 +79,7 @@ function geminiCompact(o?: {
 function maskObservations(o?: { keepLast?: number; keepFirst?: number }): Rewrite
 ```
 
-- Fires when the number of `toolResult` messages exceeds `keepFirst + keepLast` (no token `trigger`, so checked only for `no-shrink`).
+- Fires when the number of `toolResult` messages exceeds `keepFirst + keepLast`.
 - `keepLast?` (`number`): Number of newest `toolResult` messages left unmasked. Default: `5`.
 - `keepFirst?` (`number`): Number of oldest `toolResult` messages left unmasked. Default: `0`.
 
@@ -141,25 +141,16 @@ For custom model requests or raw text parsing, use `defineCompaction` and the fu
 ### `defineCompaction(spec)`
 
 ```ts
-const THRASH_MARGIN = 0.05;
-
-interface CompactionCondition {
-  (history: Messages, ctx: Ctx): boolean;
-  trigger?: (ctx: Ctx) => number;
-}
+type CompactionCondition = (history: Messages, ctx: Ctx) => boolean;
 
 interface CompactionSpec {
   name: string;
   when: CompactionCondition;
   rewrite: Rewrite;
-  trigger?: (ctx: Ctx) => number;
-  margin?: number; // default: THRASH_MARGIN (0.05)
 }
 
-function defineCompaction(c: CompactionSpec): Rewrite
+function defineCompaction(spec: CompactionSpec): Rewrite
 ```
-
-Any predicate works as `when`. If it carries a token threshold, `defineCompaction` uses that threshold to check for thrashing. An explicit `spec.trigger` takes precedence for diagnostics only.
 
 ### Token Measurement and Trigger Helpers
 
@@ -167,10 +158,8 @@ Any predicate works as `when`. If it carries a token threshold, `defineCompactio
 - **`messageTokens(msgs: Messages): number`**: Unanchored token estimate of `msgs` alone (`pi-ai` `estimateMessageTokens`, ~3.5 chars/token).
 - **`overhead(msgs: Messages): number`**: `Math.max(0, tokens(msgs) - messageTokens(msgs))` (captures system prompt, tool schemas, and provider tokenizer difference when usage-anchored; `0` when unanchored).
 - **`estimate(msgs: Messages): number`**: Per-message token estimate using `pi-coding-agent`'s `estimateTokens` (~4 chars/token, matching `findCutPoint`, `splitByTokens`, and `keepLastTokens`).
-- **`windowUsed(fraction)`** fires when `tokens(history) > fraction * ctx.window` and supplies that token threshold.
+- **`windowUsed(fraction)`** fires when `tokens(history) > fraction * ctx.window`.
 - **`remainingTokensBelow(reserve)`** fires when the remaining tokens fall strictly below the reserve. Pass a number or a function of the window size, as in `remainingTokensBelow(w => Math.min(16_384, w / 4))`.
-- **`overWindow(fraction: number): (msgs: Messages, ctx: Ctx) => boolean`**: Returns `tokens(msgs) > fraction * ctx.window`. Used alone, this legacy predicate enables only the shrink check.
-- **`pastWindow(fraction: number)`**: Returns `{ when: overWindow(fraction), trigger: (ctx) => fraction * ctx.window }`.
 
 ### Splitting and Masking Helpers
 

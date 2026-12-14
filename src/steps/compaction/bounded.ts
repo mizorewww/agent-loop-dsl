@@ -51,30 +51,7 @@ function newestTurnCut(head: Messages, rest: Messages, limit: number): Messages 
   return cut(lo);
 }
 
-/**
- * `bounded(r, { limit, fallback })`: run `r`; if it compacted and the result is over `limit` (a fraction of the window
- * if ≤ 1, else tokens), replace the result by `fallback(pinned, rest, limit − overhead)` and emit `bounded-fallback`.
- * "r compacted" means: a `defineCompaction` inside r fired (even if it then failed or found no cut point), r threw
- * (anything but fuel/abort), the context overflowed, or, only for an r without any `defineCompaction`, r changed the
- * messages. So a non-compaction step chained with compactions (plan-execute's reflectOnErrors nudge) never triggers
- * the fallback. `rest` is r's input minus the task: the fallback keeps the newest real turns, not r's (over-limit)
- * output, which for codex or claude-code is only a summary.
- *
- * Measure: size(m) = messageTokens(m) + overhead(input), where overhead is what the last reply's provider usage adds
- * beyond the messages (system prompt, tool declarations, tokenizer difference; 0 without usage). This is what
- * `tokens` will report on the next turn once a reply anchors it again, i.e. the measure compaction triggers use.
- *
- * Proposition. Let pinned = the run's task (`ctx.task`, set by `agent()`; else the input's first user message) and
- * size([...pinned, note]) ≤ limit (note: the fallback's one-line marker). Then for ANY rewrite r (LLM summary,
- * agent-written, adversarial, failing, throwing), whenever r compacted, size(bounded(r)(msgs)) ≤ limit.
- * Proof: the result is r's own output only if its size is ≤ limit; otherwise it is keepNewest's output, which is
- * [...pinned, note] (≤ limit by assumption) or a candidate that passed `tokens(candidate) ≤ limit − overhead`, and
- * tokens(candidate) = messageTokens(candidate) because the note is stamped after every message (no usage anchor).
- * Conditions: nothing is claimed for turns where r does not compact (bounded never compacts on its own), for the
- * provider's real tokenizer beyond what `overhead` captured at this turn, or for the quality of what is kept. If the
- * pinned task is too large the bound cannot hold: the fallback returns [...pinned, note] and the event says
- * `exceeded: true`. A custom `fallback` must guarantee the bound itself; bounded reports `exceeded` if it does not.
- */
+/** After compaction, keep its result if it fits. Otherwise take the newest turns from the original history. */
 export function bounded(r: Rewrite, o: {
   limit: number;
   fallback?: Fallback;

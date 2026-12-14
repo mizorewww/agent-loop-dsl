@@ -79,7 +79,7 @@ function geminiCompact(o?: {
 function maskObservations(o?: { keepLast?: number; keepFirst?: number }): Rewrite
 ```
 
-- 当 `toolResult` 消息条数超过 `keepFirst + keepLast` 时触发（无 token `trigger`，契约仅检查 `no-shrink`）。
+- 当 `toolResult` 消息条数超过 `keepFirst + keepLast` 时触发。
 - `keepLast?` (`number`)：末尾保留不遮盖的最新 `toolResult` 条数。默认值：`5`。
 - `keepFirst?` (`number`)：开头保留不遮盖的最早 `toolResult` 条数。默认值：`0`。
 
@@ -141,25 +141,16 @@ function bounded(
 ### `defineCompaction(spec)`
 
 ```ts
-const THRASH_MARGIN = 0.05;
-
-interface CompactionCondition {
-  (history: Messages, ctx: Ctx): boolean;
-  trigger?: (ctx: Ctx) => number;
-}
+type CompactionCondition = (history: Messages, ctx: Ctx) => boolean;
 
 interface CompactionSpec {
   name: string;
   when: CompactionCondition;
   rewrite: Rewrite;
-  trigger?: (ctx: Ctx) => number;
-  margin?: number; // 默认值：THRASH_MARGIN (0.05)
 }
 
-function defineCompaction(c: CompactionSpec): Rewrite
+function defineCompaction(spec: CompactionSpec): Rewrite
 ```
-
-普通函数可以直接用作 `when`。如果条件自带 token 阈值，`defineCompaction` 会用它检查 `thrash`。显式传入的 `spec.trigger` 优先，只影响诊断。
 
 ### Token 度量与触发辅助函数
 
@@ -167,10 +158,8 @@ function defineCompaction(c: CompactionSpec): Rewrite
 - **`messageTokens(msgs: Messages): number`**：纯消息列表的无锚定 token 估算（`pi-ai` 的 `estimateMessageTokens`，约每 token 3.5 字符）。
 - **`overhead(msgs: Messages): number`**：`Math.max(0, tokens(msgs) - messageTokens(msgs))`，反映服务端用量锚点中除消息正文外的附加开销（system prompt、工具 schema 及分词器差异；未锚定时为 `0`）。
 - **`estimate(msgs: Messages): number`**：采用 `pi-coding-agent` 的 `estimateTokens`（约每 token 4 字符）逐条累加，与 `findCutPoint`、`splitByTokens`、`keepLastTokens` 标尺一致。
-- **`windowUsed(fraction)`** 在 `tokens(history) > fraction * ctx.window` 时触发，并提供对应的 token 阈值。
+- **`windowUsed(fraction)`** 在 `tokens(history) > fraction * ctx.window` 时触发。
 - **`remainingTokensBelow(reserve)`** 在剩余 token 数严格小于预留量时触发。可传入固定值或根据窗口大小计算预留量的函数，例如 `remainingTokensBelow(w => Math.min(16_384, w / 4))`。
-- **`overWindow(fraction: number): (msgs: Messages, ctx: Ctx) => boolean`**：判断 `tokens(msgs) > fraction * ctx.window`。此旧接口单独使用时只检查 `no-shrink`。
-- **`pastWindow(fraction: number)`**：返回 `{ when: overWindow(fraction), trigger: (ctx) => fraction * ctx.window }`。
 
 ### 切分与遮盖辅助函数
 

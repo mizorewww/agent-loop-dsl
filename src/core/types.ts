@@ -43,13 +43,9 @@ export type Event =
   | { type: "read"; path: string; res: string | undefined; replayed: boolean }
   | { type: "turn"; turn: number; reply: AssistantMessage; results: ToolResultMessage[] }
   /** before/after: `tokens` (before is usually anchored on provider usage, after usually not); next: messageTokens(after)
-   *  + overhead(before), the size the next turn will measure, in the same terms as `bounded` and the contracts. */
+   *  + overhead(before), the size the next turn will measure, on the same scale as `bounded`. */
   | { type: "compaction"; name: string; phase: Phase; turn: number; before: number; after: number; next: number; window: number;
       msgsBefore: number; msgsAfter: number; messages: Messages; error?: string }
-  /** A compaction broke a contract (see `defineCompaction`); reported, never enforced. before/after: messageTokens;
-   *  overhead: what the provider usage adds beyond the messages; `trigger` is null without a token trigger. */
-  | { type: "compaction-violation"; name: string; phase: Phase; turn: number; kind: "no-shrink" | "thrash";
-      before: number; after: number; overhead: number; trigger: number | null; margin: number; window: number }
   /** `bounded` replaced a compaction's result by its fallback. before/after: messageTokens + overhead (see `bounded`).
    *  `exceeded`: even the pinned messages are over the limit. */
   | { type: "bounded-fallback"; name: string; phase: Phase; turn: number; before: number; after: number; overhead: number;

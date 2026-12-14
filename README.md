@@ -109,17 +109,7 @@ export default agent({ remember: rollingSummary });
 
 [Mask before paying for a summary](examples/hybrid.ts) shows how to branch on the size of the rewritten input. For custom prompts, raw model responses and file reads, see [Write a custom compaction](website/i18n/en/docusaurus-plugin-content-docs/current/guides/write-compaction.md). The low-level `defineCompaction` helper still accepts a `Rewrite` with the full `Ctx`.
 
-### Compaction contracts
-
-`defineCompaction` checks two contracts whenever a compaction fires, including when it fails or finds no cut point and returns the messages unchanged:
-- **no-shrink:** messages(after) ≥ messages(before).
-- **thrash:** messages(after) + overhead ≥ trigger − δ, with δ = 5% of the window by default (`margin`).
-
-Both checks use `messageTokens`, pi's per-message estimate, on both sides. `overhead` is what the last reply's provider usage adds on top of the messages: the system prompt, tool declarations, and the tokenizer's difference from the estimate. With it, the thrash check sees the size the next turn's trigger will measure. Comparing raw `tokens` would mix a usage-anchored "before" with an unanchored "after".
-
-The thrash check applies only to compactions with a token `trigger`: pi, codex, claude-code, gemini-cli and truncate. Count-based ones, such as mask-observations, are checked for shrinking only.
-
-A violation emits a `compaction-violation` event and changes nothing. Faithful styles keep their native behavior, so their violations are findings.
+### Optional size limit
 
 `bounded(r, { limit })` checks the result when `r` attempts compaction, throws a recoverable error, or handles overflow. A raw rewrite without `defineCompaction` also counts if it returns a different array. On an ordinary turn below the trigger, the policy stays idle.
 
@@ -238,8 +228,8 @@ dslh --style <none|truncate|pi|codex|claude-code|swe-agent|swe-agent-bounded|gem
 - **`--window`:** the context window that compaction triggers measure against. It defaults to the model's context window.
 - **Exit codes:** 0 when the agent finishes, 2 when it runs out of fuel, 130 when interrupted, and 1 on any other error.
 - **`<log>/` contents:**
-  - `events.jsonl`: one line per start, llm, tool, codemode, read, retry, compaction, compaction-violation, bounded-fallback or error event
-  - `summary.json`: totals, including tokens, `peakContextTokens`, cost, compactions, view projections, `contracts`, and `codemode`. The `contracts` block holds violations by kind, bounded fallbacks, and the mean post-compaction size as a fraction of the window. The `codemode` block holds the counts of scripts and nested calls. It also holds `outputChars`, the text that entered the context, against `nestedResultChars`, the text that stayed in scripts.
+  - `events.jsonl`: one line per start, llm, tool, codemode, read, retry, compaction, bounded-fallback or error event
+  - `summary.json` reports tokens, cost, compactions, view projections, post-compaction size, bounded fallbacks and code mode activity.
   - `session/*.jsonl`: the pi session transcript
 
 A `--program` file can default-export a `Program` directly (importing from `./src/dsl` when running from the repo root with `bun src/cli.ts`), or export `program(dsl)`, which receives the whole DSL so the compiled binary needs no imports:

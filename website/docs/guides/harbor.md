@@ -104,7 +104,7 @@ PYTHONPATH=harbor harbor run -c /tmp/exp-w64k.json -y
 
 ## 用 `analysis/summarize.py` 汇总结果表
 
-每个试验目录都包含 Harbor 生成的 `result.json` 以及 `<trial>/agent/dslh/{summary.json,events.jsonl}`。运行汇总脚本即可导出各 style 的通过率、费用与契约违约表：
+每个试验目录都包含 Harbor 生成的 `result.json` 以及 `<trial>/agent/dslh/{summary.json,events.jsonl}`。运行汇总脚本即可导出各 style 的通过率、费用与压缩统计表：
 
 ```bash
 uv run --no-project analysis/summarize.py jobs/exp-w64k --out /tmp/exp-summary

@@ -69,7 +69,6 @@ Keep the `rewrite` function and change only `when`. For either reserve example i
 
 With a 262,144-token window and 16,384 tokens reserved, a check at 245,760 tokens stays idle. A check at 245,761 fires.
 
-Both token helpers supply a threshold for the `thrash` check. Plain predicates enable only `no-shrink` by default. An explicit `trigger` overrides the diagnostic threshold. The `when` predicate still controls execution. The older `...pastWindow(0.8)` syntax still works.
 
 ## Choose how to request a summary
 
@@ -86,12 +85,7 @@ For XML parsing, custom requests or message formats, use `defineCompaction` to r
 
 When a rewrite returns a new array, `defineCompaction` records a `compaction` event. On an ordinary rewrite failure it logs the error and keeps the original history. Cancellation and `OutOfFuel` propagate.
 
-Every attempt is checked, even if the rewrite failed or returned the original array. Either of the following findings emits a `compaction-violation` event.
-
-- **`no-shrink`** fires when `messageTokens(after) >= messageTokens(before)`, meaning compaction failed, found no cut point, or did not reduce token size.
-- **`thrash`** fires when `messageTokens(after) + overhead(before) >= trigger - margin * ctx.window` (default `margin = THRASH_MARGIN = 0.05`). It runs only when a diagnostic threshold is present from `windowUsed`, `remainingTokensBelow`, `pastWindow`, or an explicit `trigger`, flagging compacted histories that still sit right against the trigger line and risk re-triggering on the next turn.
-
-Contract checks are observational only and never intercept or modify what `rewrite` returns. Run with `--log runs/test` to inspect compaction and violation records in `events.jsonl` and `summary.json`.
+Run with `--log runs/test` to compare sizes before and after each rewrite in `events.jsonl`.
 
 ```json title="events.jsonl (excerpt)"
 {"t":18420,"event":"compaction","type":"compaction","name":"rolling-summary","phase":"remember","turn":9,"before":54120,"after":18450,"next":20310,"window":65536,"msgsBefore":28,"msgsAfter":9}

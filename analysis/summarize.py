@@ -185,7 +185,7 @@ def load_trial(d: Path) -> dict | None:
         "comp_llm_calls": es["comp_llm"], "input": es["input"], "cacheRead": es["cacheRead"],
         "output": es["output"], "cost": es["cost"], "comp_cost": es["comp_cost"],
         "peak_context": es["peak"], "retries": es["retries"],
-        **contract_cols(summary),
+        **context_cols(summary),
         **codemode_cols(summary),
         "agent_sec": secs(r.get("agent_execution")), "verifier_sec": secs(r.get("verifier")),
     }
@@ -254,17 +254,11 @@ def codemode_cols(summary: dict | None) -> dict:
             "output_to_nested_ratio": ratio if ratio is not None else nan}
 
 
-def contract_cols(summary: dict | None) -> dict:
-    """Compaction contracts from summary.json (absent in older runs: NaN)."""
-    c = (summary or {}).get("contracts")
-    if not c:
-        return {"no_shrink": float("nan"), "thrash": float("nan"), "bounded_fallbacks": float("nan"),
-                "post_frac_mean": float("nan")}
-    v = c.get("violations") or {}
-    pf = c.get("meanPostFraction")
-    return {"no_shrink": v.get("no-shrink", 0), "thrash": v.get("thrash", 0),
-            "bounded_fallbacks": c.get("boundedFallbacks", 0),
-            "post_frac_mean": pf if pf is not None else float("nan")}
+def context_cols(summary: dict | None) -> dict:
+    usage = (summary or {}).get("contracts") or {}
+    fraction = usage.get("meanPostFraction")
+    return {"bounded_fallbacks": usage.get("boundedFallbacks", float("nan")),
+            "post_frac_mean": fraction if fraction is not None else float("nan")}
 
 
 def per_style(sel: list[dict]) -> list[dict]:
@@ -297,8 +291,6 @@ def per_style(sel: list[dict]) -> list[dict]:
             "trials_with_compaction": sum(1 for r in sc if r["compactions"] > 0),
             "compactions_failed": sum(r["compactions_failed"] for r in sc),
             "projections_mean": mean([r["projections"] for r in sc]),
-            "no_shrink_total": total([r["no_shrink"] for r in sc]),
-            "thrash_total": total([r["thrash"] for r in sc]),
             "bounded_fallbacks_total": total([r["bounded_fallbacks"] for r in sc]),
             "tool_calls_mean": mean([r["tool_calls"] for r in sc if r["tool_calls"] == r["tool_calls"]]),
             "scripts_mean": mean([r["scripts"] for r in sc if r["scripts"] == r["scripts"]]),
@@ -334,7 +326,7 @@ def fmt(v, kind=""):
 def markdown(stats: list[dict]) -> str:
     h = ("| style | win | pass (95% CI) | n scored | n infra | $/trial mean / med | $/pass | cache hit "
          "| turns | compactions (trials w/ ≥1) | comp. cost share | peak ctx med / max "
-         "| exits c/fuel/ovf/to/err | no-shrink / thrash / fallbacks | post-comp. ctx | agent min (med) |")
+         "| exits c/fuel/ovf/to/err | fallbacks | post-comp. ctx | agent min (med) |")
     lines = [h, "|" + "---|" * (h.count("|") - 1)]
     for s in stats:
         lines.append(
@@ -345,7 +337,7 @@ def markdown(stats: list[dict]) -> str:
             f"| {fmt(s['compactions_mean'])} ({s['trials_with_compaction']}) | {fmt(s['comp_cost_share'], 'pct')} "
             f"| {fmt(float(s['peak_ctx_median']), 'k')} / {fmt(float(s['peak_ctx_max']), 'k')} "
             f"| {s['exit_completed']}/{s['exit_out_of_fuel']}/{s['exit_context_overflow']}/{s['exit_timeout']}/{s['exit_error']} "
-            f"| {fmt_n(s['no_shrink_total'])} / {fmt_n(s['thrash_total'])} / {fmt_n(s['bounded_fallbacks_total'])} | {fmt(s['post_frac_mean'], 'pct')} "
+            f"| {fmt_n(s['bounded_fallbacks_total'])} | {fmt(s['post_frac_mean'], 'pct')} "
             f"| {fmt(s['agent_sec_median'] / 60 if s['agent_sec_median'] == s['agent_sec_median'] else float('nan'))} |")
     return "\n".join(lines) + "\n"
 

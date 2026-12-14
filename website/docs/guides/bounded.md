@@ -51,7 +51,6 @@ dslh --style claude-code --bounded 0.6 --window 65536 --instruction task.md --cw
 2. 从原始输入末尾向前挑选能放进 `limit - overhead` 预算的最长完整后缀（起点不能是 `toolResult`，确保工具调用与结果成对保留）。
 3. 如果连最新一轮单轮消息都放不下（例如单次 `bash` 打出了 200 KB 日志），它会保留该最新轮次，并用二分查找为该轮所有 `toolResult` 计算出能塞进预算的最大均等字符截断长度。保留截断后的最新轮输出可以防止模型丢失刚刚执行过的命令记忆而反复重跑同一条命令。
 
-关于 `size(bounded(r)(msgs)) <= limit` 对任意 `r` 成立的严格前提与边界说明，见[理论边界与契约](../theory#compaction-契约与-bounded)。
 
 ## 自定义 `Fallback` 函数
 

@@ -69,7 +69,6 @@ if (session.isOverflow(reply)) {
 
 在 262,144 tokens 的窗口下，固定预留 16,384 tokens 时，估算用量等于 245,760 还不会触发。下一次检查时若用量已达 245,761 就会触发。
 
-`windowUsed` 和 `remainingTokensBelow` 都会给 `thrash` 检查提供阈值。普通函数默认只检查 `no-shrink`。显式传入 `trigger` 可以覆盖诊断阈值，触发时机仍由 `when` 决定。旧写法 `...pastWindow(0.8)` 继续可用。
 
 ## 模型摘要与可见长度上限
 
@@ -86,12 +85,7 @@ if (session.isOverflow(reply)) {
 
 返回新数组时，`defineCompaction` 会记录一条 `compaction` 事件。改写抛出普通异常时，它会记录错误并保留原历史。取消和 `OutOfFuel` 会继续向上抛出。
 
-每次触发后都会检查压缩结果，即使改写失败或返回原数组。出现下列情况会产生 `compaction-violation` 事件。
-
-- **`no-shrink`** 在 `messageTokens(after) >= messageTokens(before)` 时触发，说明压缩失败、未找到切分点或改写后体积没有减小。
-- **`thrash`** 在 `messageTokens(after) + overhead(before) >= trigger - margin * ctx.window` 时触发（默认 `margin = THRASH_MARGIN = 0.05`），仅在存在诊断阈值时检查（来自 `windowUsed`、`remainingTokensBelow`、`pastWindow` 或显式 `trigger`），说明压缩后仍紧贴触发线、下一轮极可能再次抖动压缩。
-
-契约检查仅做观测记录，不会拦截或篡改 `rewrite` 的返回值。开启 `--log runs/test` 运行后，可在 `events.jsonl` 与 `summary.json` 中查看压缩与违约记录。
+用 `--log runs/test` 运行，查看 `events.jsonl` 中改写前后的长度。
 
 ```json title="events.jsonl（节选）"
 {"t":18420,"event":"compaction","type":"compaction","name":"rolling-summary","phase":"remember","turn":9,"before":54120,"after":18450,"next":20310,"window":65536,"msgsBefore":28,"msgsAfter":9}

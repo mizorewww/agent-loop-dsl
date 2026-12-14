@@ -29,103 +29,51 @@ export const overhead = (msgs: Messages): number => Math.max(0, tokens(msgs) - m
  *  `splitByTokens` and `keepLastTokens`); `messageTokens` uses pi-ai's chars / 3.5, the scale of `tokens`. */
 export const estimate = (msgs: Messages): number => msgs.reduce((n, m) => n + estimateTokens(m), 0);
 
-/** Any predicate works. Token-based predicates also expose their threshold for the thrash check. */
-export interface CompactionCondition {
-  (history: Messages, ctx: Ctx): boolean;
-  trigger?: (ctx: Ctx) => number;
+export type CompactionCondition = (history: Messages, ctx: Ctx) => boolean;
+
+export function windowUsed(fraction: number): CompactionCondition {
+  return (history, { window }) => tokens(history) > window * fraction;
 }
 
-function tokenThreshold(trigger: (ctx: Ctx) => number) {
-  function when(history: Messages, ctx: Ctx) {
-    return tokens(history) > trigger(ctx);
-  }
-  when.trigger = trigger;
-  return when;
+export function remainingTokensBelow(reserve: number | ((window: number) => number)): CompactionCondition {
+  return (history, { window }) => {
+    const budget = typeof reserve === "number" ? reserve : reserve(window);
+    return window - tokens(history) < budget;
+  };
 }
-
-/** Fire strictly above a fraction of the window. */
-export function windowUsed(fraction: number) {
-  return tokenThreshold((ctx) => fraction * ctx.window);
-}
-
-/** Reserve a fixed number of tokens or scale the reserve to the current window. */
-export function remainingTokensBelow(reserve: number | ((window: number) => number)) {
-  return tokenThreshold(({ window }) => {
-    const reserved = typeof reserve === "number" ? reserve : reserve(window);
-    return window - reserved;
-  });
-}
-
-/** Original predicate-only API. Used alone, it opts out of the thrash check. */
-export const overWindow = (fraction: number) => (msgs: Messages, ctx: Ctx) => tokens(msgs) > fraction * ctx.window;
-
-/** Compatibility for existing specs that spread `...pastWindow(fraction)`. */
-export function pastWindow(fraction: number) {
-  return { when: overWindow(fraction), trigger: (ctx: Ctx) => fraction * ctx.window };
-}
-
-/** Default anti-thrash margin δ, as a fraction of the window. */
-export const THRASH_MARGIN = 0.05;
 
 export interface CompactionSpec {
   name: string;
   when: CompactionCondition;
   rewrite: Rewrite;
-  /** Optional thrash threshold for custom predicates. Overrides the threshold supplied by `when`. */
-  trigger?: (ctx: Ctx) => number;
-  /** δ for the anti-thrash check, as a fraction of the window (default THRASH_MARGIN). */
-  margin?: number;
 }
 
-/**
- * Name a rewrite, give it a trigger, and log a `compaction` event whenever it changes the messages. A failed compaction
- * is logged and leaves the messages as they were (fuel and aborts still propagate).
- *
- * Contracts, checked whenever the compaction fired (its `when` held, or the context overflowed), and reported as
- * `compaction-violation` events. They never block or alter the result, so a faithful style keeps its native behavior
- * and its violations are findings. A compaction that fired but returned the messages unchanged (no cut point, or it
- * failed) is checked too: it did not shrink.
- * - no-shrink: messageTokens(after) ≥ messageTokens(before).
- * - thrash: messageTokens(after) + overhead(before) ≥ trigger − δ (δ = margin · window): the context the next turn
- *   will measure (messages plus what the last reply's usage added: system prompt, tool declarations, tokenizer
- *   difference) is still near the trigger. Only for compactions with a token `trigger`.
- * Both sides are measured the same way: `tokens(before)` is usually anchored on provider usage (which includes the
- * system prompt and tools) while `tokens(after)` is not, so comparing those two would hide violations.
- */
-export function defineCompaction(c: CompactionSpec): Rewrite {
-  return async (msgs, ctx) => {
+export function defineCompaction({ name, when, rewrite }: CompactionSpec): Rewrite {
+  return async (history, ctx) => {
     if (ctx.attempt) ctx.attempt.declared = true;
-    const recovering = ctx.overflow && ctx.phase === "remember";
-    if (!recovering && !c.when(msgs, ctx)) return msgs;
+    const recovering = ctx.phase === "remember" && ctx.overflow;
+    if (!recovering && !when(history, ctx)) return history;
     if (ctx.attempt) ctx.attempt.fired = true;
-    const phase = ctx.phase ?? "remember", before = tokens(msgs);
-    const log = (out: Messages, after: number, error?: string) => ctx.io.emit({
-      type: "compaction", name: c.name, phase, turn: ctx.turn, before, after, next: messageTokens(out) + overhead(msgs), window: ctx.window,
-      msgsBefore: msgs.length, msgsAfter: out.length, messages: out, ...(error ? { error } : {}),
-    });
-    const check = (out: Messages) => {
-      const b = messageTokens(msgs), a = messageTokens(out), extra = overhead(msgs);
-      const trigger = c.trigger?.(ctx) ?? c.when.trigger?.(ctx) ?? null;
-      const margin = (c.margin ?? THRASH_MARGIN) * ctx.window;
-      const violation = (kind: "no-shrink" | "thrash") => ctx.io.emit({
-        type: "compaction-violation", name: c.name, phase, turn: ctx.turn, kind, before: b, after: a, overhead: extra,
-        trigger, margin, window: ctx.window,
-      });
-      if (a >= b) violation("no-shrink");
-      if (trigger !== null && a + extra >= trigger - margin) violation("thrash");
-    };
-    let out: Messages;
+
+    const before = tokens(history);
+    let messages = history;
+    let error: string | undefined;
     try {
-      out = await c.rewrite(msgs, ctx);
+      messages = await rewrite(history, ctx);
     } catch (e) {
       if (e instanceof OutOfFuel || ctx.signal?.aborted) throw e;
-      log(msgs, before, e instanceof Error ? e.message : String(e));
-      check(msgs);
-      return msgs;
+      error = e instanceof Error ? e.message : String(e);
     }
-    if (out !== msgs) log(out, tokens(out));
-    check(out);
-    return out;
+
+    if (messages !== history || error !== undefined) {
+      ctx.io.emit({
+        type: "compaction", name, phase: ctx.phase ?? "remember", turn: ctx.turn,
+        before, after: tokens(messages), next: messageTokens(messages) + overhead(history),
+        window: ctx.window, msgsBefore: history.length, msgsAfter: messages.length,
+        messages, error,
+      });
+    }
+    return messages;
   };
 }
 

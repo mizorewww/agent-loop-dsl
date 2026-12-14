@@ -1,10 +1,10 @@
-/** Regression tests for the round-4 review (bounded holes, codemode lifecycle and replay, contracts, analysis). */
+/** Regression tests for the round-4 review (bounded holes, codemode lifecycle and replay, analysis). */
 import { describe, expect, test } from "bun:test";
 import { $ } from "bun";
 import { agent } from "../src/agent";
 import { OutOfFuel, tally, type IOLog } from "../src/core/run";
 import type { Ctx, Event, Messages, Rewrite } from "../src/core/types";
-import { defineCompaction, messageTokens, overWindow, summaryOptions, tokens } from "../src/lib/compaction";
+import { defineCompaction, summaryOptions, tokens, windowUsed } from "../src/lib/compaction";
 import { fileOps, handoffMessage, textOf, user } from "../src/lib/msg";
 import { bounded } from "../src/steps/compaction/bounded";
 import { geminiCompact } from "../src/steps/compaction/gemini";
@@ -40,12 +40,10 @@ describe("B1: bounded holds when r fires but fails, throws, or finds no cut", ()
     expect(tokens(await bounded(raw, { limit: 0.5 })(oneHugeTurn(), ctx))).toBeLessThanOrEqual(8_000);
   });
 
-  test("a compaction with no cut point (truncate on one huge turn): fallback cuts the turn; no-shrink reported", async () => {
-    const { ctx, events } = setup(16_000);
+  test("a compaction with no cut point (truncate on one huge turn): fallback cuts the turn", async () => {
+    const { ctx } = setup(16_000);
     const msgs = oneHugeTurn();
-    expect(await truncate()(msgs, ctx)).toBe(msgs); // faithful: unchanged, but reported
-    expect(events.filter((e) => e.type === "compaction-violation").map((e) => e.type === "compaction-violation" && e.kind))
-      .toEqual(["no-shrink", "thrash"]);
+    expect(await truncate()(msgs, ctx)).toBe(msgs);
     const out = await bounded(truncate(), { limit: 0.5 })(msgs, ctx);
     expect(tokens(out)).toBeLessThanOrEqual(8_000);
     expect(textOf(out.at(-1)!)).toEndWith("within its bound]");
@@ -134,7 +132,7 @@ describe("should-fix", () => {
     const summarizeAll: Rewrite = async (m) => [handoffMessage("summary", "s".repeat(80_000), m), ...m.slice(-2)];
     const f = fakeIO({ turns: 10 });
     let task: unknown;
-    const r = await agent({ remember: defineCompaction({ name: "big", ...{ when: overWindow(0.3) }, rewrite: summarizeAll }) })(
+    const r = await agent({ remember: defineCompaction({ name: "big", when: windowUsed(0.3), rewrite: summarizeAll }) })(
       "THE TASK", { io: f.io, window: 16_000, remember: (rw) => async (m, c) => { task = c.task; return bounded(rw, { limit: 0.5 })(m, c); } });
     expect(r.reason).toBe("completed");
     const fallbacks = f.events.filter((e) => e.type === "bounded-fallback");
@@ -150,21 +148,6 @@ describe("should-fix", () => {
     expect(summaryOptions(withModel(true, "off", 131_072), { maxTokens: 1000 })).toEqual({ maxTokens: 1000 });
     expect(summaryOptions(withModel(true, "max", 8_192), { maxTokens: 1000 })).toEqual({ maxTokens: 8_192 });
     expect(summaryOptions(withModel(false, "max", 131_072), { maxTokens: 1000 })).toEqual({ maxTokens: 1000 });
-  });
-
-  test("S4: contracts compare like with like: usage overhead counts toward thrash", async () => {
-    const msgs = await history(3);
-    const last = msgs.findLast((m) => m.role === "assistant")!;
-    if (last.role === "assistant") last.usage = { ...last.usage, totalTokens: messageTokens(msgs.slice(0, msgs.indexOf(last) + 1)) + 3_000 };
-    const dropFirstTurn = defineCompaction({
-      name: "drop", when: () => true, trigger: (ctx) => 0.5 * ctx.window, rewrite: async (m) => [m[0]!, handoffMessage("n", "x", m), ...m.slice(3)],
-    });
-    const { ctx, events } = setup(16_000);
-    await dropFirstTurn(msgs, ctx);
-    const v = events.flatMap((e) => (e.type === "compaction-violation" ? [e] : []));
-    expect(v.map((e) => e.kind)).toEqual(["thrash"]); // messages alone (~6.3k) are under 8k − 800; with +3k overhead not
-    expect(v[0]!.overhead).toBeGreaterThan(2_900);
-    expect(v[0]!.after).toBeLessThan(8_000 - 800);
   });
 
   test("S5: a bounded fallback in view is not counted as a remember compaction", () => {

@@ -33,13 +33,12 @@ Our evaluation holds the model, prompt, and tools constant across every run and 
 - **Metrics (`analysis/summarize.py`)**:
   - **Scored vs infra trials**: A trial is *scored* when the verifier produces a reward, or when the agent itself fails (`NonZeroAgentExitCodeError` after starting, `AgentTimeoutError`, context/output length errors, `context_overflow`, `out_of_fuel`, counted as reward `0` when no reward exists). Trials failing due to Docker setup, verifier timeout or missing reward, agent never starting (no `summary.json` and 0 `llm` events), or model API 5xx/`429`/network outages are classified as *infra* and excluded whenever a scored run exists.
   - **Cost**: Uses per-call logged cost from `events.jsonl` (or recomputes via `--price-*` / `DSLH_MODEL_PRICE_*` at `deepseek-v4.1-flash` pricing: `$0.30` / 1M uncached input, `$0.006` / 1M cached input, `$1.20` / 1M output), separating main-loop LLM cost from tool-free summary `llm` calls immediately preceding non-`view` `compaction` events.
-  - **Contract health**: `no-shrink` and `thrash` violation counts, `boundedFallbacks`, and `meanPostFraction`.
 
 ## Preliminary Findings from Smoke Runs
 
 Single-task smoke tests during implementation surfaced three concrete behaviors now tracked by the telemetry:
 
-1. **Faithful compaction thrash (`pi` at 16K)**: On a tight `16_384`-token window, `pi` compacted from `12.7K` down to `11.9K` tokens against a `12.3K` trigger, leaving the context inside the 5% anti-thrash margin and firing `compaction-violation` (`kind: "thrash"`).
+1. **Room after compaction** In a 16K pilot run, Pi reduced 12.7K to 11.9K, leaving about 0.4K before the next trigger at 12.3K.
 2. **Why `keepNewest` preserves the latest turn**: An early prototype of `bounded()`'s fallback dropped history down to `[task, note]` alone. On a real task, losing the most recent turn caused the agent to re-read the same large file 9 times across 18 turns. Keeping the newest turn (with binary-searched character truncation across oversized `toolResult`s when necessary) eliminated the repeat-read loop.
 3. **Unfiltered `codemode` output**: In smoke runs with `deepseek-v4.1-flash:1017`, `codemode` scripts printed nested tool outputs almost verbatim (`outputToNestedRatio` near `1.0`), saving tool-round-trip turns without reducing context size yet.
 

@@ -133,7 +133,7 @@ const config: Config = {
           items: [
             {label: '内置 Style', to: '/docs/styles'},
             {label: 'API 参考', to: '/docs/reference/agent-and-core'},
-            {label: '理论边界与契约', to: '/docs/theory'},
+            {label: '如何度量上下文', to: '/docs/theory'},
             {label: '实验设计与进展', to: '/docs/running-and-experiments'},
             {label: 'GitHub 仓库', href: 'https://github.com/mizorewww/agent-loop-dsl'},
           ],

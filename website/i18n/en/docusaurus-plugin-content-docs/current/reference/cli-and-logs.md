@@ -79,7 +79,6 @@ When reading logs or writing a custom `Program`, keep these five concepts separa
   - `tally()` aggregates only events sent to `io.emit` (`guard()` emits `llm`, `tool`, `read`, and `script` automatically for both live and replayed calls).
   - `llmCalls`, `llmMs`, `cost`, `tokens`, and `peakContextTokens` cover **all** `io.llm` calls (main turns, `init`, and compaction summaries alike).
   - `toolCalls`, `toolErrors`, and `toolMs` cover **all** `io.tool` calls, **including** nested tool calls inside `codemode` scripts (which also increment `codemode.nestedCalls`). A `codemode` script wrapper itself emits `script` (counted in `codemode.scripts`), not `tool`.
-  - `compactionCount`, `projections`, and `contracts` count only `compaction`, `compaction-violation`, and `bounded-fallback` events (emitted by `defineCompaction`/`bounded` or manually via `io.emit`). A custom `Program` that rewrites `messages` directly without emitting events leaves those counts at `0`, and `<log>/session/*.jsonl` only records turns/compactions that emit `turn`/`compaction`/`bounded-fallback` events.
   - `turns` and `finalContextTokens` come from the returned `Result` (not `tally()`), so they are `null` on error, abort, or fuel exhaustion; `fuelUsed` is `fuel - io.fuelLeft()` (excluding free `io.emit` calls).
 
 ---
@@ -95,7 +94,6 @@ Every line in `<log>/events.jsonl` has `{ t: number, event: string, ... }`, wher
 - **`"read"`**: `{ path, ok, replayed }`
 - **`"retry"`**: `{ attempt, max, delayMs, error }` (scheduled HTTP retry from `retryAssistantCall`)
 - **`"compaction"`**: `{ type: "compaction", name, phase, turn, before, after, next, window, msgsBefore, msgsAfter, error? }` (`messages` is stripped from `events.jsonl` and written instead to `session/*.jsonl` as a `"dslh.compaction"` custom entry when `phase === "remember"` and `!error`)
-- **`"compaction-violation"`**: `{ type: "compaction-violation", name, phase, turn, kind: "no-shrink" | "thrash", before, after, overhead, trigger, margin, window }` (`before` and `after` are `messageTokens`; `trigger` is `null` when no token trigger is set)
 - **`"bounded-fallback"`**: `{ name, phase, turn, before, after, overhead, limit, window, exceeded }` (`before` and `after` are `messageTokens + overhead`; full `messages` snapshot is written to `session/*.jsonl` when `phase === "remember"`)
 - **`"error"`**: `{ error }` (logged when `dslh` catches a fatal exception)
 
@@ -118,13 +116,11 @@ Written to `<log>/summary.json` in `finally` before `dslh` exits:
   - `llmMs`, `toolMs` (`number`): Sum of reported model and tool durations in milliseconds.
   - `cost` (`number`): Total USD cost computed by `pi-ai`'s `calculateCost` (endpoint models use the `DSLH_MODEL_PRICE_*` prices, `0` when unset; `analysis/summarize.py` can recompute with `--price-*` or the same env vars).
   - `tokens`: `{ input, output, cacheRead, cacheWrite, total }` summed across all `llm` calls.
-- **Compaction and contract totals**:
+- **Compaction and window usage**:
   - `compactionCount` (`number`): Length of `compactions` (`remember` and `init` compactions; excludes `view`).
   - `compactions` (`Array`): Every non-`view` `compaction` event object (without `messages`).
   - `projections` (`number`): Count of `compaction` events emitted during `phase === "view"`.
   - `contracts`:
-    - `violations`: `{ "no-shrink": number, thrash: number }` (`remember` / `init` phases)
-    - `viewViolations`: `{ "no-shrink": number, thrash: number }` (`view` phase)
     - `boundedFallbacks` (`number`): `bounded-fallback` count outside `view`.
     - `boundedExceeded` (`number`): Count of non-`view` `bounded-fallback` events with `exceeded: true`.
     - `viewBoundedFallbacks` (`number`): `bounded-fallback` count in `view`.

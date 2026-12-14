@@ -29,6 +29,18 @@ test("masking keeps short histories intact even when called without a trigger", 
   expect(maskOldResults(short, { keepFirst: 2, keepLast: 3 })).toBe(short);
 });
 
+test("hybrid can recover when the provider rejects an input below the local target", async () => {
+  const { io, world } = fakeIO();
+  const session = start("task", { io, window: 262_144 }, { remember: hybrid });
+  const full = await history(12);
+  const masked = maskOldResults(full, { keepLast: 5 });
+  const historyWithDetails = [...masked, user("details ".repeat(1_800), masked)];
+  const recovered = await session.recover(historyWithDetails, 12);
+  expect(world.requests).toHaveLength(1);
+  expect(recovered?.[0]).toBe(full[0]);
+  expect(textOf(recovered![1]!)).toContain("SUMMARY");
+});
+
 test("hybrid skips the summary when masking is enough and pays for one otherwise", async () => {
   const { io, world } = fakeIO();
   const session = start("task", { io, window: 32_768 }, { remember: hybrid });

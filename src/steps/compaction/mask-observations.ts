@@ -1,22 +1,27 @@
+import type { Messages } from "../../core/types";
 import { defineCompaction, mask } from "../../lib/compaction";
 import { textOf } from "../../lib/msg";
-import type { Messages } from "../../core/types";
 
-const observations = (msgs: Messages) => msgs.flatMap((m, i) => (m.role === "toolResult" ? [i] : []));
+function observationIndices(history: Messages) {
+  return history.flatMap((message, index) => message.role === "toolResult" ? [index] : []);
+}
 
-/**
- * SWE-agent `last_n_observations`: tool outputs other than the first `keepFirst` and the last `keepLast` are replaced
- * by a one-line stub. (SWE-agent's "first observation" is its instance template, i.e. pi's task message, which is never
- * a tool result, hence `keepFirst = 0`.) Usually placed in `view`, where the transcript itself is untouched.
- */
-export const maskObservations = ({ keepLast = 5, keepFirst = 0 } = {}) => defineCompaction({
-  name: "mask-observations",
-  when: (msgs) => observations(msgs).length > keepFirst + keepLast,
-  rewrite(msgs) {
-    const obs = observations(msgs);
-    const hide = new Set(obs.slice(keepFirst, obs.length - keepLast));
-    return msgs.map((m, i) => (hide.has(i) && m.role === "toolResult"
-      ? mask(m, `Old environment output: (${textOf(m).split("\n").length} lines omitted)`, msgs)
-      : m));
-  },
-});
+function maskOldResults(history: Messages, keepFirst: number, keepLast: number): Messages {
+  const indices = observationIndices(history);
+  const hidden = new Set(indices.slice(keepFirst, indices.length - keepLast));
+
+  return history.map((message, index) => {
+    if (message.role !== "toolResult" || !hidden.has(index)) return message;
+    const lines = textOf(message).split("\n").length;
+    return mask(message, `Old environment output: (${lines} lines omitted)`, history);
+  });
+}
+
+/** SWE-agent counts the task as its first observation. Here only tool results count. */
+export function maskObservations({ keepLast = 5, keepFirst = 0 } = {}) {
+  return defineCompaction({
+    name: "mask-observations",
+    when: (history) => observationIndices(history).length > keepFirst + keepLast,
+    rewrite: (history) => maskOldResults(history, keepFirst, keepLast),
+  });
+}

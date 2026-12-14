@@ -1,6 +1,7 @@
+import type { Ctx, Messages } from "../../core/types";
 import { isContextOverflow } from "../../core/overflow";
 import {
-  defineCompaction, estimate, extractXmlTag, inContextRequest, pastWindow, splitByTokens, summarize, summaryText,
+  defineCompaction, estimate, extractXmlTag, inContextRequest, splitByTokens, summarize, summaryText, windowUsed,
 } from "../../lib/compaction";
 import { handoffMessage } from "../../lib/msg";
 
@@ -16,30 +17,47 @@ const SNAPSHOT = "gemini-snapshot";
 const unwrap = (text: string) =>
   extractXmlTag(text, "state_snapshot") ?? text.replace(/^[\s\S]*?<state_snapshot>/, "").replace(/<\/state_snapshot>[\s\S]*$/, "").trim();
 
-/** Gemini CLI: past `threshold` of the window, compress the oldest (1 − preserve) of the history into a
- *  <state_snapshot>, then self-verify (each pass capped at `maxTokens`). Split at a pi cut point (a user or assistant message), by token estimate. */
-export const geminiCompact = ({ threshold = 0.5, preserve = 0.3, maxTokens = undefined as number | undefined } = {}) => defineCompaction({
-  name: "gemini",
-  ...pastWindow(threshold),
-  async rewrite(msgs, ctx) {
-    const [old, recent] = splitByTokens(msgs, preserve * estimate(msgs));
-    if (old.length === 0) return msgs;
-    const anchor = old.some((m) => m.role === "custom" && m.customType === SNAPSHOT)
-      ? "A previous <state_snapshot> exists in the history. You MUST integrate all still-relevant information from that snapshot into the new one."
-      : "Generate a new <state_snapshot> based on the provided history.";
-    // Pass 1 drafts; pass 2 continues that same conversation (draft as the model's own turn) and verifies it.
-    // Tools stay declared (the history has tool calls) but are switched off.
-    const cap = { maxTokens };
-    const wrap = (snapshot: string) => [handoffMessage(SNAPSHOT, `<state_snapshot>\n${snapshot}\n</state_snapshot>`, msgs), ...recent];
-    // Out of band when the context has overflowed (before or during either pass), like askInContext.
-    const outOfBand = async () => wrap(unwrap(await summarize(old, `${SYSTEM}\n\n${anchor}`, ctx, cap)));
-    if (ctx.overflow) return outOfBand();
-    const ask = inContextRequest(old, `${anchor}\n\nFirst, reason in your scratchpad. Then, generate the updated <state_snapshot>.`, ctx, SYSTEM, cap);
-    const first = await ctx.io.llm(ask, ctx.signal);
-    if (isContextOverflow(first, ctx.io)) return outOfBand();
-    const draft = summaryText(first, "snapshot", cap);
-    const second = await ctx.io.llm(inContextRequest([...ask.messages, first], VERIFY, ctx, SYSTEM, cap), ctx.signal);
-    if (isContextOverflow(second, ctx.io)) return wrap(unwrap(draft));
-    return wrap(unwrap(summaryText(second, "snapshot", cap)) || unwrap(draft));
-  },
-});
+interface GeminiOptions {
+  threshold?: number;
+  preserve?: number;
+  maxTokens?: number;
+}
+
+async function draftAndVerify(older: Messages, ctx: Ctx, maxTokens?: number) {
+  const hasSnapshot = older.some((m) => m.role === "custom" && m.customType === SNAPSHOT);
+  const prompt = hasSnapshot
+    ? "A previous <state_snapshot> exists in the history. You MUST integrate all still-relevant information from that snapshot into the new one."
+    : "Generate a new <state_snapshot> based on the provided history.";
+  const cap = { maxTokens };
+  const outOfBand = () => summarize(older, `${SYSTEM}\n\n${prompt}`, ctx, cap);
+  if (ctx.overflow) return outOfBand();
+
+  const instruction = `${prompt}\n\nFirst, reason in your scratchpad. Then, generate the updated <state_snapshot>.`;
+  const request = inContextRequest(older, instruction, ctx, SYSTEM, cap);
+  const first = await ctx.io.llm(request, ctx.signal);
+  if (isContextOverflow(first, ctx.io)) return outOfBand();
+  const draft = summaryText(first, "snapshot", cap);
+
+  // Continue the same conversation with the draft as the assistant's reply.
+  const review = inContextRequest([...request.messages, first], VERIFY, ctx, SYSTEM, cap);
+  const second = await ctx.io.llm(review, ctx.signal);
+  if (isContextOverflow(second, ctx.io)) return draft;
+  return summaryText(second, "snapshot", cap) || draft;
+}
+
+async function createSnapshot(history: Messages, ctx: Ctx, preserve: number, maxTokens?: number) {
+  const [older, recent] = splitByTokens(history, preserve * estimate(history));
+  if (!older.length) return history;
+
+  const snapshot = unwrap(await draftAndVerify(older, ctx, maxTokens));
+  const note = handoffMessage(SNAPSHOT, `<state_snapshot>\n${snapshot}\n</state_snapshot>`, history);
+  return [note, ...recent];
+}
+
+export function geminiCompact({ threshold = 0.5, preserve = 0.3, maxTokens }: GeminiOptions = {}) {
+  return defineCompaction({
+    name: "gemini",
+    when: windowUsed(threshold),
+    rewrite: (history, ctx) => createSnapshot(history, ctx, preserve, maxTokens),
+  });
+}

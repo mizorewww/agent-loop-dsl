@@ -1,19 +1,24 @@
-import { defineCompaction, pastWindow, splitByTokens } from "../../lib/compaction";
+import type { Messages } from "../../core/types";
+import { defineCompaction, splitByTokens, windowUsed } from "../../lib/compaction";
 import { handoffMessage } from "../../lib/msg";
 
 const NOTE = "truncation-note";
 
-/** No-LLM baseline: past `threshold` of the window, drop the oldest messages (keeping the task and one note) until
- *  about `target` of the window is left. Cuts at pi's cut points, so a tool call never loses its result. */
-export const truncate = ({ threshold = 0.8, target = 0.5 } = {}) => defineCompaction({
-  name: "truncate",
-  ...pastWindow(threshold),
-  rewrite(msgs, ctx) {
-    const task = msgs.find((m) => m.role === "user");
-    const rest = msgs.filter((m) => m !== task && !(m.role === "custom" && m.customType === NOTE));
-    const [dropped, kept] = splitByTokens(rest, target * ctx.window);
-    if (dropped.length === 0) return msgs;
-    const note = handoffMessage(NOTE, "[Earlier messages were dropped to save context.]", msgs);
-    return [...(task ? [task] : []), note, ...kept];
-  },
-});
+/** Keep the original task and one note ahead of the newest complete tool exchanges. */
+function truncateHistory(history: Messages, budget: number): Messages {
+  const task = history.find((m) => m.role === "user");
+  const work = history.filter((m) => m !== task && !(m.role === "custom" && m.customType === NOTE));
+  const [dropped, recent] = splitByTokens(work, budget);
+  if (!dropped.length) return history;
+
+  const note = handoffMessage(NOTE, "[Earlier messages were dropped to save context.]", history);
+  return task ? [task, note, ...recent] : [note, ...recent];
+}
+
+export function truncate({ threshold = 0.8, target = 0.5 } = {}) {
+  return defineCompaction({
+    name: "truncate",
+    when: windowUsed(threshold),
+    rewrite: (history, ctx) => truncateHistory(history, target * ctx.window),
+  });
+}

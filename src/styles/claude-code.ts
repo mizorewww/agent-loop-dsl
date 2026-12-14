@@ -1,5 +1,7 @@
 import { claudeCodeCompact } from "../steps/compaction/claude-code";
-import { compactingLoop } from "./pi";
+import { standardLoop } from "./standard";
 
 /** Claude Code: a 9-section summary plus the current contents of recently touched files. */
-export default compactingLoop(claudeCodeCompact({ maxFiles: 5 }));
+export default standardLoop({
+  remember: claudeCodeCompact({ maxFiles: 5 }),
+});

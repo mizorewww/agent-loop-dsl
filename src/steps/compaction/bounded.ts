@@ -75,7 +75,13 @@ function newestTurnCut(head: Messages, rest: Messages, limit: number): Messages 
  * pinned task is too large the bound cannot hold: the fallback returns [...pinned, note] and the event says
  * `exceeded: true`. A custom `fallback` must guarantee the bound itself; bounded reports `exceeded` if it does not.
  */
-export function bounded(r: Rewrite, o: { limit: number; fallback?: Fallback; name?: string }): Rewrite {
+export function bounded(r: Rewrite, o: {
+  limit: number;
+  fallback?: Fallback;
+  name?: string;
+  /** Check even an unchanged view, e.g. one large result before a count-based mask fires. */
+  check?: "on-compaction" | "always";
+}): Rewrite {
   const fallback = o.fallback ?? keepNewest;
   return async (msgs, ctx) => {
     const attempt = { declared: false, fired: false };
@@ -87,7 +93,8 @@ export function bounded(r: Rewrite, o: { limit: number; fallback?: Fallback; nam
       out = msgs; threw = true;
     }
     const changedRaw = out !== msgs && !attempt.declared;
-    if (!attempt.fired && !threw && !ctx.overflow && !changedRaw) return out;
+    const shouldCheck = o.check === "always" || attempt.fired || threw || ctx.overflow || changedRaw;
+    if (!shouldCheck) return out;
     const limit = o.limit <= 1 ? o.limit * ctx.window : o.limit;
     const extra = overhead(msgs);
     const before = messageTokens(out) + extra;

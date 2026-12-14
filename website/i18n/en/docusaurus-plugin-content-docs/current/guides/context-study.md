@@ -56,6 +56,10 @@ Compare `peakInput` and `finalHistory` for `baseline` versus `mask`, then `summa
 
 The fake model does not enforce a provider limit, so baseline input can exceed the policy window. Scripted actions isolate message flow. For cost and pass rate, hold the model, tasks, sampling and budget fixed. Run each condition independently, include summary costs and grade with the same verifier. Once requests diverge, [replay](./record-and-replay) can make live calls.
 
+## Can masking change when summaries run?
+
+This script supplies no model usage. Both `summary` and `both` request two summaries. Even though `remember` reads unmasked history, `windowUsed` can use the reported usage of a request that went through `view`. Run `bun examples/trigger-study.ts` to toggle this input on a fixed trajectory and see where the conditions diverge. See [research philosophy](../research-philosophy).
+
 ## Where to make the next change
 
 - To change input or memory, swap `view` or `remember`. The [rolling summary](./write-compaction) returns the new history directly.

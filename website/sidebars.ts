@@ -6,7 +6,7 @@ const sidebars: SidebarsConfig = {
       type: 'category',
       label: '快速入门',
       collapsed: false,
-      items: ['intro', 'quickstart', 'foundations'],
+      items: ['intro', 'research-philosophy', 'quickstart', 'foundations'],
     },
     {
       type: 'category',

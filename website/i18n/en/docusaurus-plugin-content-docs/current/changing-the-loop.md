@@ -169,7 +169,7 @@ const plan = await session.ask(history, PLAN_PROMPT);
 const view = [maskObservations({ keepLast: 8 }), showPlan(plan)];
 ```
 
-Use `const context = await session.view(history, turn, view)` on each turn. In the [full loop](https://github.com/mizorewww/agent-loop-dsl/blob/main/src/styles/plan-execute.ts), `remember` and `recover` share the two history steps above.
+Use `const context = await session.view(history, turn, view)` on each turn. The [built-in style](https://github.com/mizorewww/agent-loop-dsl/blob/main/src/styles/plan-execute.ts) passes the same `view` and `remember` policies to `agent`.
 
 ## Delegate Subtasks to Another `Program`
 

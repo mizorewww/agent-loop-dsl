@@ -9,16 +9,16 @@ A test command returns a thousand lines. One line identifies an error in `a.ts`.
 
 ## Read one turn, then change one decision
 
-Follow four variables through the [standard loop](https://github.com/mizorewww/agent-loop-dsl/blob/main/src/styles/standard.ts).
+Follow four variables through the [standard loop](https://github.com/mizorewww/agent-loop-dsl/blob/main/src/loop.ts).
 
 | Variable | Question | Code |
 | --- | --- | --- |
-| `history` | What survived the last turn? | Starts as `[session.task]` |
-| `context` | What does the model see now? | `await session.view(history, turn)` |
-| `reply` | What does the model request? | `await session.query(context)` |
-| `results` | What did the tools return? | `await session.execute(reply, context, turn)` |
+| `history` | What survived the last turn? | Starts as `[ctx.task]` |
+| `context` | What does the model see now? | `await view(history, ctx)` |
+| `reply` | What does the model request? | `await think(context, ctx)` |
+| `results` | What did the tools return? | `await act(reply, { ...ctx, context })` |
 
-Tools receive the same input the model saw. The loop appends the reply and all results to the original `history`. If another turn is needed, `session.remember` returns the next history. On provider overflow, the loop skips execution and tries recovery with the same memory policy.
+Tools receive the same input the model saw. The loop appends the reply and all results to the original `history`. If another turn is needed, `remember` returns the next history. On provider overflow, the loop skips execution and tries recovery with the same memory policy.
 
 ## Run the four conditions
 
@@ -66,11 +66,20 @@ The fake model does not enforce a provider limit, so baseline input can exceed t
 
 Write the hypothesis in one sentence. If only model input or retained history changes, use `agent({ view, remember })` to compare conditions side by side. If the hypothesis says “once before starting”, “after this batch”, or “stop only when”, put that order or condition directly in the loop.
 
-[Plan and execute](https://github.com/mizorewww/agent-loop-dsl/blob/main/src/styles/plan-execute.ts) puts these lines before the `for` loop. The agent plans once and reuses the plan on every turn. Moving the planning step inside the loop tests replanning on every turn and makes the additional model calls visible.
+[Plan and execute](https://github.com/mizorewww/agent-loop-dsl/blob/main/src/styles/plan-execute.ts) asks for one plan, then gives it to the execution loop. Every turn sees the same plan.
 
 ```ts
-const plan = await session.ask(history, PLAN_PROMPT);
-const view = [maskObservations({ keepLast: 8 }), showPlan(plan)];
+const planExecute: Program = async (task, run) => {
+  const session = start(task, run);
+  const plan = await session.ask([session.task], PLAN_PROMPT);
+
+  const execute = agent({
+    view: [maskObservations({ keepLast: 8 }), showPlan(plan)],
+    remember: [piCompact(), reflectOnErrors(3)],
+  });
+
+  return execute(task, run);
+};
 ```
 
 [Steering](https://github.com/mizorewww/agent-loop-dsl/blob/main/examples/steering.ts) finishes the current tool batch before checking whether to stop. The second condition gives queued instructions a chance to reach the next turn.

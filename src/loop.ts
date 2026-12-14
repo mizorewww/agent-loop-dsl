@@ -2,32 +2,39 @@ import { isContextOverflow } from "./core/overflow";
 import type { Act, Ctx, Messages, Result, Rewrite, Stop, Think } from "./core/types";
 import { createOverflowGuard } from "./session";
 
-export interface Roles { view: Rewrite; think: Think; act: Act; stop: Stop; remember: Rewrite }
+export interface Roles {
+  view: Rewrite;
+  think: Think;
+  act: Act;
+  stop: Stop;
+  remember: Rewrite;
+}
 
-/** Role-based agent loop shorthand. Returns on `stop` ("completed") or unrecoverable context overflow
- *  ("context_overflow"); world I/O calls are bounded by `io`'s fuel (throwing `OutOfFuel`). */
-export async function loop(r: Roles, messages: Messages, ctx: Ctx): Promise<Result> {
+export async function loop(roles: Roles, history: Messages, ctx: Ctx): Promise<Result> {
+  const { view, think, act, stop, remember } = roles;
   const overflow = createOverflowGuard();
+
   for (let turn = 1; ; turn++) {
     ctx.turn = turn;
-    const context = await r.view(messages, ctx);
-    const reply = await r.think(context, ctx);
+    const context = await view(history, ctx);
+    const reply = await think(context, ctx);
 
     if (isContextOverflow(reply, ctx.io)) {
-      // Too big for the real model: compact instead of retrying; give up if that does not shrink (messages measured
-      // alike on both sides, never usage-anchored) or keeps overflowing.
-      const compacted = await overflow.tryCompact(messages, () => r.remember(messages, { ...ctx, overflow: true }));
-      if (!compacted) return { messages, turns: turn, reason: "context_overflow" };
-      messages = compacted;
+      const smaller = await overflow.tryCompact(history, () => remember(history, { ...ctx, overflow: true }));
+      if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
+      history = smaller;
       continue;
     }
 
     overflow.reset();
-    const results = await r.act(reply, { ...ctx, context });
-    messages = [...messages, reply, ...results];
+    const results = await act(reply, { ...ctx, context });
+    history = [...history, reply, ...results];
     ctx.io.emit({ type: "turn", turn, reply, results });
 
-    if (r.stop({ reply, results, messages, turn })) return { messages, turns: turn, reason: "completed" };
-    messages = await r.remember(messages, ctx);
+    if (stop({ reply, results, messages: history, turn })) {
+      return { messages: history, turns: turn, reason: "completed" };
+    }
+
+    history = await remember(history, ctx);
   }
 }

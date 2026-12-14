@@ -12,8 +12,15 @@ import none from "./none";
 import truncate from "./truncate";
 
 export const styles: Record<string, Program> = {
-  pi, codex, "claude-code": claudeCode, "swe-agent": sweAgent, "gemini-cli": geminiCli, "plan-execute": planExecute,
+  none,
+  truncate,
+  pi,
+  codex,
+  "claude-code": claudeCode,
+  "gemini-cli": geminiCli,
+  "swe-agent": sweAgent,
   "swe-agent-bounded": sweAgentBounded,
-  none, truncate,
-  "pi-codemode": piCodemode, "swe-agent-codemode": sweAgentCodemode,
+  "plan-execute": planExecute,
+  "pi-codemode": piCodemode,
+  "swe-agent-codemode": sweAgentCodemode,
 };

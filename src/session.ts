@@ -21,11 +21,13 @@ export interface SessionOptions {
 }
 
 /** Run rewrites left to right, each seeing the previous one's output, all tagged with their phase. */
-export const chain = (rewrites: OneOrMany<Rewrite> | undefined, phase: Phase): Rewrite => async (msgs, ctx) => {
-  const steps = Array.isArray(rewrites) ? rewrites : rewrites ? [rewrites] : [];
-  for (const rewrite of steps) msgs = await rewrite(msgs, { ...ctx, phase });
-  return msgs;
-};
+export function chain(rewrites: OneOrMany<Rewrite> = [], phase: Phase): Rewrite {
+  const steps = Array.isArray(rewrites) ? rewrites : [rewrites];
+  return async (messages, ctx) => {
+    for (const step of steps) messages = await step(messages, { ...ctx, phase });
+    return messages;
+  };
+}
 
 /** Build the per-run Ctx with defaults, run overrides (`tools`, `window`, `signal`), and pinned `task`. */
 export function makeContext(task: string, run: Run, options: SessionOptions = {}): Ctx & { task: AgentMessage } {
@@ -47,9 +49,9 @@ export function createOverflowGuard() {
   return {
     reset() { overflows = 0; },
     async tryCompact(messages: Messages, compact: () => Messages | Promise<Messages>): Promise<Messages | undefined> {
-      const compacted = await compact();
-      if (++overflows > 2 || messageTokens(compacted) >= messageTokens(messages)) return undefined;
-      return compacted;
+      if (++overflows > 2) return undefined;
+      const smaller = await compact();
+      return messageTokens(smaller) < messageTokens(messages) ? smaller : undefined;
     },
   };
 }

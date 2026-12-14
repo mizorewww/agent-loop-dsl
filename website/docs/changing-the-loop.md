@@ -169,7 +169,7 @@ const plan = await session.ask(history, PLAN_PROMPT);
 const view = [maskObservations({ keepLast: 8 }), showPlan(plan)];
 ```
 
-每轮用 `const context = await session.view(history, turn, view)` 取得输入。在[完整循环](https://github.com/mizorewww/agent-loop-dsl/blob/main/src/styles/plan-execute.ts)中，`remember` 和 `recover` 复用上面的两步改写。
+每轮用 `const context = await session.view(history, turn, view)` 取得输入。[内置风格](https://github.com/mizorewww/agent-loop-dsl/blob/main/src/styles/plan-execute.ts)把同样的 `view` 和 `remember` 交给 `agent` 执行。
 
 ## 委派子任务给其他 `Program`
 

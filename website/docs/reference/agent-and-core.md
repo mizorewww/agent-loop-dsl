@@ -27,6 +27,8 @@ function start(
     system?: string;
     tools?: Toolset;
     window?: number;
+    view?: Rewrite | Rewrite[];
+    remember?: Rewrite | Rewrite[];
   },
 ): Session;
 ```
@@ -36,7 +38,8 @@ function start(
 - `tools`：`run.tools ?? options?.tools ?? direct`（命令行 `--tools` 优先于 `options.tools`）。
 - `system`：基础值为 `options?.system ?? CODING_AGENT`；若当前生效的 `Toolset` 包含 `guidelines`，二者以 `"\n\n"` 拼接。
 - `window`：`run.window ?? options?.window ?? run.io.model.contextWindow`（CLI 总会设置 `run.window`，未指定 `--window` 时取模型窗口）。
-- `signal` 与 `remember`：直接取自 `run.signal` 与 `run.remember`（例如命令行 `--bounded`）。
+- `options.view` 是 `session.view` 的默认改写。`options.remember` 是 `session.remember` 和 `session.recover` 共用的默认改写。调用时传入第三个参数可单次替换默认值，传入 `[]` 可跳过该次默认改写。
+- `run.remember` 是宿主提供的包装函数（例如 `--bounded`），仍作用于选定的历史改写，包括 `[]`。取消信号来自 `run.signal`。
 
 ### 会话属性与方法
 
@@ -46,8 +49,8 @@ function start(
 - **`session.query(context: Messages): Promise<AssistantMessage>`**：携带会话的 `system`、`context`、当前 `Toolset` 声明的工具与 `run.signal` 调用一次 `run.io.llm`。消耗 1 单位 fuel 并发出 `llm` 事件，但**不递增或提交轮次**，也**不发出 `turn` 事件**。
 - **`session.isOverflow(reply: AssistantMessage): boolean`**：优先调用 `run.io.isOverflow(reply)`。若未提供，则用 Pi 的检测器和 `run.io.model.contextWindow` 判断输入是否溢出。
 - **`session.execute(reply: AssistantMessage, context: Messages, turn: number, options?: { parallel?: boolean }): Promise<ToolResultMessage[]>`**：以当轮模型实际看到的 `context`（工具上下文为 `{ assistant: reply, messages: [...context, reply] }`）执行 `reply` 中的工具调用。调用后会**清零连续溢出计数**，并始终发出 **1** 条 `{ type: "turn", turn, reply, results }` 事件——即使 `reply` 不含工具调用（此时 `results` 为 `[]`）。若回复因达到输出上限被截断（`stopReason === "length"`），返回错误 `ToolResultMessage` 而不执行可能残缺的参数；调用未声明的工具时返回 `Tool <name> not found` 错误结果。
-- **`session.remember(history: Messages, turn: number, rewrites?: Rewrite | Rewrite[]): Promise<Messages>`**：在非终止轮次末尾以 `phase: "remember"` 与当前 `turn` 运行可选改写（支持单个 `Rewrite`、`Rewrite[]` 数组从左到右串联，或省略时原样返回）。若设置了 `run.remember`（如 `--bounded`），会自动包裹整个改写结果。调用后请重新赋值给 `history`。
-- **`session.recover(history: Messages, turn: number, rewrites?: Rewrite | Rewrite[]): Promise<Messages | undefined>`**：在 `session.isOverflow(reply)` 为 `true` 时调用。以 `phase: "remember"` 与 `overflow: true` 运行可选改写（单个 `Rewrite`、数组或默认原样返回，同样受 `run.remember` 包裹——因此开启 `--bounded` 时即使 `none` style 不传改写也能尝试恢复）。若改写后 `messageTokens(compacted) < messageTokens(history)` 且连续溢出重试不超过 `2` 次，返回缩小后的 `Messages` 供下一轮重试；否则返回 `undefined`，由调用方退出并返回 `reason: "context_overflow"`。
+- **`session.remember(history: Messages, turn: number, rewrites?: Rewrite | Rewrite[]): Promise<Messages>`**：在非终止轮次末尾以 `phase: "remember"` 与当前 `turn` 运行可选改写（支持单个 `Rewrite`、`Rewrite[]` 数组从左到右串联，或默认的 `options.remember`）。若设置了 `run.remember`（如 `--bounded`），会自动包裹整个改写结果。调用后请重新赋值给 `history`。
+- **`session.recover(history: Messages, turn: number, rewrites?: Rewrite | Rewrite[]): Promise<Messages | undefined>`**：在 `session.isOverflow(reply)` 为 `true` 时调用。以 `phase: "remember"` 与 `overflow: true` 运行可选改写（单个 `Rewrite`、数组或默认的 `options.remember`，同样受 `run.remember` 包裹——因此开启 `--bounded` 时即使 `none` style 不传改写也能尝试恢复）。若改写后 `messageTokens(compacted) < messageTokens(history)` 且连续溢出重试不超过 `2` 次，返回缩小后的 `Messages` 供下一轮重试；否则返回 `undefined`，由调用方退出并返回 `reason: "context_overflow"`。
 
 ### 错误、轮次与事件契约
 

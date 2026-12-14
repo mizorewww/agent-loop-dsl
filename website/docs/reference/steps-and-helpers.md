@@ -101,7 +101,7 @@ const keepNewest: Fallback;
 
 function bounded(
   r: Rewrite,
-  o: { limit: number; fallback?: Fallback; name?: string },
+  o: { limit: number; fallback?: Fallback; name?: string; check?: "on-compaction" | "always" },
 ): Rewrite
 ```
 
@@ -115,7 +115,7 @@ function bounded(
 ## Loop 角色与工具集 Step
 
 - **`plan(onPlan: (plan: string) => void): Rewrite`**：调用 `askInContext` 请求模型在不调工具的情况下输出编号计划，将文本传给 `onPlan` 后原样返回 `msgs`。通常放在 `init`。
-- **`showPlan(getPlan: () => string): Rewrite`**：若 `getPlan()` 非空，在消息列表最前面插入 `handoffMessage("plan", "Your plan:\n...", [])`。通常放在 `view`。
+- **`showPlan(plan: string | (() => string)): Rewrite`**：若计划文本或函数返回值非空，在消息列表最前面插入 `handoffMessage("plan", "Your plan:\n...", [])`。通常放在 `view`。
 - **`llm: Think`**：默认 `think` 实现，用 `ctx.system`、`context` 与 `ctx.tools.declare(ctx.io.tools)` 调用 `ctx.io.llm`。
 - **`runTools(o?: { parallel?: boolean }): Act`**：默认 `act` 实现。通过 `ctx.io.tool` 运行外部工具，通过 `ctx.tools.local` 运行本地工具。默认并发执行；当 `o.parallel === false`、包含本地工具或某工具声明 `executionMode === "sequential"` 时改为顺序执行。当 `reply.stopReason === "length"` 或工具未声明时直接返回错误结果而不实际执行。
 - **`noToolCalls: Stop`**：默认 `stop` 实现，等价于 `toolCalls(reply).length === 0`。
@@ -126,6 +126,17 @@ function bounded(
 ---
 
 ## Compaction 构造器与 Token 辅助函数（`src/lib/compaction.ts`）
+
+### `compaction(spec)`
+
+`compaction` 返回普通的 `Rewrite`，使用 `defineCompaction` 的触发、恢复和诊断机制。`rewrite(history, context)` 可以从 `context` 解构 `window`、`turn`、`overflow` 和三个操作。每条新消息都根据本次完整输入生成时间戳。
+
+- `summarize(messages, { prompt?, maxTokens?, mode? })` 返回摘要消息，消息类型名为策略的 `name`。省略选项时使用通用交接提示词，默认 `mode: "in-context"` 经 `askInContext` 请求摘要。`mode: "standalone"` 使用独立摘要请求。
+- `note(text, kind?)` 创建一条消息，`kind` 默认为策略名。
+- `readFile(path, { maxChars? })` 返回带路径和当前文件内容的消息，默认保留全文。底层读取返回 `undefined` 时跳过该文件。模型请求和文件读取都经过 `run.io`。
+- `maskOldResults(history, { keepLast?, keepFirst? })` 是独立的同步函数，默认保留最后 5 条工具结果，开头保留 0 条。它只返回改写后的消息，不单独记录压缩事件。
+
+需要直接构建模型请求或解析原始文本时，用下方的 `defineCompaction` 和完整 `Ctx`。参见[压缩教程](../guides/write-compaction)。
 
 ### `defineCompaction(spec)`
 
@@ -189,4 +200,4 @@ function defineCompaction(c: CompactionSpec): Rewrite
 - **`isAssistant(m?: AgentMessage): m is AssistantMessage`**：判断消息是否为 `role === "assistant"`。
 - **`toolCalls(m?: AgentMessage): ToolCall[]`**：提取助手消息中的所有 `ToolCall`（非助手消息返回 `[]`）。
 - **`fileOps(c: ToolCall): { tool: string; path: string }[]`**：从直接调用的 `read`/`edit`/`write` 以及 `codemode` 脚本内 `tools.read/edit/write(...)` 的字面量 `path` 参数中按序提取 `{ tool, path }`。
-- **`styles: Record<string, Program>`**：包含九个内置 style 的映射表（`"pi"`、`"codex"`、`"claude-code"`、`"swe-agent"`、`"swe-agent-bounded"`、`"gemini-cli"`、`"plan-execute"`、`"pi-codemode"`、`"swe-agent-codemode"`）。
+- **`styles: Record<string, Program>`**：包含十一个内置 style 的映射表（`"none"`、`"truncate"`、`"pi"`、`"codex"`、`"claude-code"`、`"swe-agent"`、`"swe-agent-bounded"`、`"gemini-cli"`、`"plan-execute"`、`"pi-codemode"`、`"swe-agent-codemode"`）。

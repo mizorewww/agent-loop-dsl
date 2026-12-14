@@ -56,7 +56,7 @@ See [Choose and Combine Styles](./guides/choose-and-combine-styles) for a comple
 
 ## `swe-agent-bounded`
 
-- **Recipe**: Same `session.view` projection as `swe-agent`, using `bounded(maskEveryTurn, { limit: 0.9 })`, where `maskEveryTurn` sets `if (ctx.attempt) ctx.attempt.fired = true` before calling `maskObservations({ keepLast: 5 })` (shortcut `agent({ view: bounded(maskEveryTurn, { limit: 0.9 }) })`).
+Use `bounded(maskObservations({ keepLast: 5 }), { limit: 0.9, check: "always" })` to check every request, even before there are enough outputs to mask. The default `check: "on-compaction"` checks only on attempts and the other fallback conditions.
 - **Behavior**: Checks the masked view every turn. If it exceeds `0.9 * window`, `keepNewest` rebuilds the view from the original history, keeping the task and recent turns. If the pinned task, note and overhead alone exceed the budget, the event reports `exceeded: true`. The full history stays intact.
 
 ## `gemini-cli`

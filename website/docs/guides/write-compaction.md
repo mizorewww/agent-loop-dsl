@@ -2,7 +2,7 @@
 id: write-compaction
 slug: /guides/write-compaction
 title: 编写自定义 Compaction
-description: 使用 defineCompaction、token 触发器、模型摘要辅助函数与运行时契约编写自己的 compaction step。
+description: 用 compaction 编写滚动摘要，选择何时压缩、保留哪些消息，并检查溢出恢复和压缩日志。
 ---
 
 写一个压缩策略，先回答两个问题。**什么时候压缩**由 `when` 决定，**压缩后留下哪些消息**由 `rewrite` 的返回值决定。
@@ -10,28 +10,22 @@ description: 使用 defineCompaction、token 触发器、模型摘要辅助函�
 下面的[滚动摘要示例](https://github.com/mizorewww/agent-loop-dsl/blob/main/examples/rolling-summary.ts)在用量超过窗口的 80% 时，保留原始任务和最近约 16,000 tokens 的工作记录，把中间的对话替换成摘要。将下面的代码保存到仓库根目录即可使用。
 
 ```ts title="rolling-summary.ts"
-import {
-  agent, askInContext, defineCompaction, handoffMessage, splitByTokens, windowUsed,
-  type Ctx, type Messages,
-} from "./src/dsl";
+import { agent, compaction, splitByTokens, windowUsed } from "./src/dsl";
 
 const PROMPT = "Update the previous summary. Keep user constraints, decisions, changed files, failing tests and next steps.";
 
-async function summarizeOlder(history: Messages, ctx: Ctx) {
-  // This loop always keeps the original task first.
-  const [task, ...work] = history;
-  const [older, recent] = splitByTokens(work, 16_000);
-  if (!task || !older.length) return history;
-
-  const summary = await askInContext([task, ...older], PROMPT, ctx, { maxTokens: 2_000 });
-  const note = handoffMessage("rolling-summary", summary, history);
-  return [task, note, ...recent];
-}
-
-export const rollingSummary = defineCompaction({
+export const rollingSummary = compaction({
   name: "rolling-summary",
   when: windowUsed(0.8),
-  rewrite: summarizeOlder,
+
+  async rewrite(history, { summarize }) {
+    const [task, ...work] = history;
+    const [older, recent] = splitByTokens(work, 16_000);
+    if (!task || !older.length) return history;
+
+    const summary = await summarize([task, ...older], { prompt: PROMPT, maxTokens: 2_000 });
+    return [task, summary, ...recent];
+  },
 });
 
 export default agent({ remember: rollingSummary });
@@ -42,18 +36,18 @@ export default agent({ remember: rollingSummary });
 压缩后   原始任务 │ 更新后的摘要             │ 近期工作记录
 ```
 
-这个循环始终把原始任务放在第一条。`splitByTokens` 按合法切分点保留近期消息，避免把工具调用与结果拆开。找不到可替换的旧消息时，直接返回原数组，省去一次模型请求。`handoffMessage` 用原历史生成确定的时间戳，让重放时的 token 估算不受旧回复用量的干扰。
+这个循环始终把原始任务放在第一条。`splitByTokens` 按合法切分点保留近期消息，避免把工具调用与结果拆开。找不到可替换的旧消息时，直接返回原数组，省去一次模型请求。`summarize` 直接返回能放进历史的消息。它用完整的原历史生成确定的时间戳，让重放时的 token 估算不受旧回复用量的干扰。
 
 ## 把策略放进循环
 
-上面的 `agent({ remember: rollingSummary })` 已经处理了正常轮次和溢出恢复。如果用 `start` 自己写循环，复用同一个 `rollingSummary`。
+上面的 `agent({ remember: rollingSummary })` 已经处理了正常轮次和溢出恢复。如果用 `start` 自己写循环，先写 `const session = start(task, run, { remember: rollingSummary })`。正常轮次和溢出恢复自动使用同一策略。
 
-- **正常轮次** 在追加回复和工具结果、确认还要继续之后，执行 `history = await session.remember(history, turn, rollingSummary)`。
+- **正常轮次** 在追加回复和工具结果、确认还要继续之后，执行 `history = await session.remember(history, turn)`。
 - **模型报告溢出** 在执行工具之前进入下面的分支。`recover` 会绕过 `when` 尝试压缩。如果消息没有严格缩小，或已经连续重试两次，它会返回 `undefined`。
 
 ```ts
 if (session.isOverflow(reply)) {
-  const smaller = await session.recover(history, turn, rollingSummary);
+  const smaller = await session.recover(history, turn);
   if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
   history = smaller;
   continue;
@@ -64,7 +58,7 @@ if (session.isOverflow(reply)) {
 
 ## 单独更换触发条件
 
-保持 `rewrite: summarizeOlder`，只改 `when`。用下面两个预留量条件时，从 `./src/dsl` 导入 `remainingTokensBelow`。
+保持 `rewrite` 的函数体不变，只改 `when`。用下面两个预留量条件时，从 `./src/dsl` 导入 `remainingTokensBelow`。
 
 | 条件 | 触发时机 |
 | --- | --- |
@@ -79,7 +73,9 @@ if (session.isOverflow(reply)) {
 
 ## 模型摘要与可见长度上限
 
-`src/lib/compaction.ts` 提供两个经过 `ctx.io.llm` 的摘要辅助函数（同样计入 fuel、遵循 `--thinking` 配置，并被录制到回放日志中）。
+上例从 `rewrite` 的第二个参数取出 `summarize`。它默认在给定对话中请求摘要，也可以选择 `mode: "standalone"`。`note(text)` 可以直接插入说明，`await readFile(path, { maxChars: 2_000 })` 返回带文件路径的消息，文件无法读取时可能返回 `undefined`。
+
+需要自行解析 XML、构造请求或使用自定义消息格式时，使用 `defineCompaction`。它传入完整 `Ctx`。以下两个独立函数返回字符串，模型调用均计入 fuel，支持录制和回放。
 
 - **`askInContext(msgs, prompt, ctx, { system?, maxTokens? })`** 在原对话 `msgs` 末尾追加 `prompt`，保留工具声明并将 `toolChoice` 设为 `"none"`，以便尝试复用服务商的提示词缓存前缀。若当前已处于溢出状态（`ctx.overflow`）、该次请求溢出或模型未返回文本，它会自动回退到 `summarize`。
 - **`summarize(msgs, instructions, ctx, { maxTokens? })`** 将 `msgs` 序列化为 `<conversation>...</conversation>` 纯文本，使用独立的摘要 system prompt 发起无工具请求，并将 `cacheRetention` 设为 `"none"`。

@@ -157,16 +157,19 @@ const results = await session.execute(reply, context, turn);
 
 ## 循环前生成计划并置顶
 
-`session.ask(history, prompt)` 通过 `askInContext` 获取纯文本计划（禁工具、不发 `turn`），每轮拼在 `context` 头部；`session.remember` 可直接传数组：
+先请求一次计划，再把它放进每次请求的开头。计划留在循环的局部变量里。只有工具结果和回复写回历史。
 
 ```ts
-const plan = await session.ask(history, "Before acting, write a short numbered plan. Do not call tools.");
-const planNote = handoffMessage("plan", `Your plan:\n${plan}`, []);
-// 循环内：
-const context = [planNote, ...(await session.view(history, turn, maskObservations({ keepLast: 8 })))];
-// ... query / execute / stop 之后：
-history = await session.remember(history, turn, [piCompact(), reflectOnErrors(3)]);
+const session = start(task, run, {
+  remember: [piCompact(), reflectOnErrors(3)],
+});
+let history = [session.task];
+
+const plan = await session.ask(history, PLAN_PROMPT);
+const view = [maskObservations({ keepLast: 8 }), showPlan(plan)];
 ```
+
+每轮用 `const context = await session.view(history, turn, view)` 取得输入。在[完整循环](https://github.com/mizorewww/agent-loop-dsl/blob/main/src/styles/plan-execute.ts)中，`remember` 和 `recover` 复用上面的两步改写。
 
 ## 委派子任务给其他 `Program`
 

@@ -41,7 +41,7 @@ dslh --style claude-code --bounded 0.6 --window 65536 --instruction task.md --cw
 - The turn triggered overflow recovery (`ctx.overflow === true`).
 - `r` contains no `defineCompaction` and returned a modified message array.
 
-Because non-compaction steps (like `reflectOnErrors` in `plan-execute`) do not mark a compaction attempt, chaining them inside `remember` will not accidentally trigger the fallback on normal turns. When wrapping a `view` projection that should be checked on every turn (even before its inner count trigger fires), set `if (ctx.attempt) ctx.attempt.fired = true` as in the built-in [`swe-agent-bounded`](../styles#swe-agent-bounded) style.
+Use `bounded(maskObservations({ keepLast: 5 }), { limit: 0.9, check: "always" })` to check every request, even before there are enough outputs to mask. The default `check: "on-compaction"` checks only on attempts and the other fallback conditions.
 
 ## How the Default `keepNewest` Fallback Works
 

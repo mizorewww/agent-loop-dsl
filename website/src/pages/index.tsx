@@ -48,12 +48,11 @@ export default main;`,
     code: `import { maskObservations, start, toolCalls, type Program } from "./src/dsl";
 
 const main: Program = async (task, run) => {
-  const session = start(task, run);
-  const mask = maskObservations({ keepLast: 5 });
+  const session = start(task, run, { view: maskObservations({ keepLast: 5 }) });
   let history = [session.task];
 
   for (let turn = 1; ; turn++) {
-    const context = await session.view(history, turn, mask);
+    const context = await session.view(history, turn);
     const reply = await session.query(context);
     if (session.isOverflow(reply)) {
       const smaller = await session.recover(history, turn);
@@ -82,14 +81,13 @@ export default main;`,
     code: `import { piCompact, start, toolCalls, type Program } from "./src/dsl";
 
 const main: Program = async (task, run) => {
-  const session = start(task, run);
-  const compact = piCompact();
+  const session = start(task, run, { remember: piCompact() });
   let history = [session.task];
 
   for (let turn = 1; ; turn++) {
     const reply = await session.query(history);
     if (session.isOverflow(reply)) {
-      const smaller = await session.recover(history, turn, compact);
+      const smaller = await session.recover(history, turn);
       if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
       history = smaller;
       continue;
@@ -100,7 +98,7 @@ const main: Program = async (task, run) => {
     if (toolCalls(reply).length === 0) {
       return { messages: history, turns: turn, reason: "completed" };
     }
-    history = await session.remember(history, turn, compact);
+    history = await session.remember(history, turn);
   }
 };
 

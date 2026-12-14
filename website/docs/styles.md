@@ -56,7 +56,7 @@ description: 十一种内置编程 agent style 的对比总表、配方差异与
 
 ## `swe-agent-bounded`
 
-- **显式配方**：在 `swe-agent` 的 `session.view` 中改传 `bounded(maskEveryTurn, { limit: 0.9 })`，其中 `maskEveryTurn` 先置 `if (ctx.attempt) ctx.attempt.fired = true` 再调用 `maskObservations({ keepLast: 5 })`（快捷写法 `agent({ view: bounded(maskEveryTurn, { limit: 0.9 }) })`）。
+用 `bounded(maskObservations({ keepLast: 5 }), { limit: 0.9, check: "always" })` 检查每一轮的输入，即使工具输出数量还没达到遮盖条件。默认的 `check: "on-compaction"` 只在尝试压缩等情况下检查。
 - **行为**：每轮检查遮盖后的视图。若超过 `0.9 * window`，`keepNewest` 会从原始历史重建视图，保留任务和最近几轮。若仅任务、提示和额外开销就已超限，事件会标记 `exceeded: true`。完整历史不变。
 
 ## `gemini-cli`

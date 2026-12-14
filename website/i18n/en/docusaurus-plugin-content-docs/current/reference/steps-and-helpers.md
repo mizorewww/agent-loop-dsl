@@ -101,7 +101,7 @@ const keepNewest: Fallback;
 
 function bounded(
   r: Rewrite,
-  o: { limit: number; fallback?: Fallback; name?: string },
+  o: { limit: number; fallback?: Fallback; name?: string; check?: "on-compaction" | "always" },
 ): Rewrite
 ```
 
@@ -115,7 +115,7 @@ function bounded(
 ## Loop Role and Toolset Steps
 
 - **`plan(onPlan: (plan: string) => void): Rewrite`**: Calls `askInContext` asking for a short numbered plan without tool calls, passes the text to `onPlan`, and returns `msgs` unchanged. Typically placed in `init`.
-- **`showPlan(getPlan: () => string): Rewrite`**: If `getPlan()` is non-empty, prepends `handoffMessage("plan", "Your plan:\n...", [])` at index `0`. Typically placed in `view`.
+- **`showPlan(plan: string | (() => string)): Rewrite`**: If the supplied string or getter result is non-empty, prepends `handoffMessage("plan", "Your plan:\n...", [])` at index `0`. Typically placed in `view`.
 - **`llm: Think`**: Default `think` step; calls `ctx.io.llm` with `ctx.system`, `context`, and `ctx.tools.declare(ctx.io.tools)`.
 - **`runTools(o?: { parallel?: boolean }): Act`**: Default `act` step. Runs world tools via `ctx.io.tool` and local tools via `ctx.tools.local`. Runs concurrently unless `o.parallel === false`, a called tool is in `ctx.tools.local`, or a called tool has `executionMode === "sequential"`. Returns error `ToolResultMessage`s without executing when `reply.stopReason === "length"` or when a tool name is undeclared.
 - **`noToolCalls: Stop`**: Default `stop` step; returns `toolCalls(reply).length === 0`.
@@ -126,6 +126,17 @@ function bounded(
 ---
 
 ## Compaction Builders and Token Helpers (`src/lib/compaction.ts`)
+
+### `compaction(spec)`
+
+`compaction` returns a regular `Rewrite` and uses the same triggers, recovery and diagnostics as `defineCompaction`. Destructure `window`, `turn`, `overflow` and three operations from the second argument of `rewrite(history, context)`. New messages are stamped against the full input history.
+
+- `summarize(messages, { prompt?, maxTokens?, mode? })` returns a summary message tagged with the policy name. Options are optional. The default prompt asks for a handoff. The default `mode: "in-context"` uses `askInContext`. Choose `mode: "standalone"` for a separate request.
+- `note(text, kind?)` creates a message. The default kind is the policy name.
+- `readFile(path, { maxChars? })` returns a message with the path and current contents, in full by default. It returns `undefined` when the underlying read does. Both model calls and file reads go through `run.io`.
+- `maskOldResults(history, { keepLast?, keepFirst? })` is a standalone synchronous function. It keeps the last five and first zero tool results by default. It returns the rewritten messages without emitting a separate compaction event.
+
+For custom model requests or raw text parsing, use `defineCompaction` and the full `Ctx` below. See the [compaction guide](../guides/write-compaction).
 
 ### `defineCompaction(spec)`
 
@@ -189,4 +200,4 @@ Any predicate works as `when`. If it carries a token threshold, `defineCompactio
 - **`isAssistant(m?: AgentMessage): m is AssistantMessage`**: Type guard for `role === "assistant"`.
 - **`toolCalls(m?: AgentMessage): ToolCall[]`**: Extracts `ToolCall` items from an assistant message (`[]` for any other message).
 - **`fileOps(c: ToolCall): { tool: string; path: string }[]`**: Extracts `{ tool, path }` pairs from direct `read`/`edit`/`write` calls and literal `path` properties inside `codemode` JavaScript `tools.read/edit/write(...)` calls.
-- **`styles: Record<string, Program>`**: Map of the nine built-in styles (`"pi"`, `"codex"`, `"claude-code"`, `"swe-agent"`, `"swe-agent-bounded"`, `"gemini-cli"`, `"plan-execute"`, `"pi-codemode"`, `"swe-agent-codemode"`).
+- **`styles: Record<string, Program>`**: Map of the eleven built-in styles (`"none"`, `"truncate"`, `"pi"`, `"codex"`, `"claude-code"`, `"swe-agent"`, `"swe-agent-bounded"`, `"gemini-cli"`, `"plan-execute"`, `"pi-codemode"`, `"swe-agent-codemode"`).

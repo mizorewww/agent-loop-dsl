@@ -157,16 +157,19 @@ const results = await session.execute(reply, context, turn);
 
 ## Draft an Upfront Plan and Pin It
 
-`session.ask(history, prompt)` fetches a plain-text plan via `askInContext` (tools off, no `turn` event); prepend it to `context` each turn and pass an array to `session.remember`:
+Ask for a plan once, then pin it to each request. The plan stays in a local variable. Only the tool results and replies get appended to history.
 
 ```ts
-const plan = await session.ask(history, "Before acting, write a short numbered plan. Do not call tools.");
-const planNote = handoffMessage("plan", `Your plan:\n${plan}`, []);
-// Inside the loop:
-const context = [planNote, ...(await session.view(history, turn, maskObservations({ keepLast: 8 })))];
-// ... after query / execute / stop:
-history = await session.remember(history, turn, [piCompact(), reflectOnErrors(3)]);
+const session = start(task, run, {
+  remember: [piCompact(), reflectOnErrors(3)],
+});
+let history = [session.task];
+
+const plan = await session.ask(history, PLAN_PROMPT);
+const view = [maskObservations({ keepLast: 8 }), showPlan(plan)];
 ```
+
+Use `const context = await session.view(history, turn, view)` on each turn. In the [full loop](https://github.com/mizorewww/agent-loop-dsl/blob/main/src/styles/plan-execute.ts), `remember` and `recover` share the two history steps above.
 
 ## Delegate Subtasks to Another `Program`
 

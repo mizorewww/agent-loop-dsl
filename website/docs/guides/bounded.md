@@ -41,7 +41,7 @@ dslh --style claude-code --bounded 0.6 --window 65536 --instruction task.md --cw
 - 当轮处于真实窗口溢出恢复路径（`ctx.overflow === true`）。
 - `r` 不含任何 `defineCompaction`，且直接修改并返回了新的消息列表。
 
-因此，在 `remember` 中串联非压缩类 step（如 `plan-execute` 中的 `reflectOnErrors`）不会在普通轮次误触兜底截断。如果要在每轮 `view` 投影上都强制检查窗口上限（即使内层条数触发器尚未达到阈值），可以像内置的 [`swe-agent-bounded`](../styles#swe-agent-bounded) 那样设置 `if (ctx.attempt) ctx.attempt.fired = true`。
+用 `bounded(maskObservations({ keepLast: 5 }), { limit: 0.9, check: "always" })` 检查每一轮的输入，即使工具输出数量还没达到遮盖条件。默认的 `check: "on-compaction"` 只在尝试压缩等情况下检查。
 
 ## 默认兜底函数 `keepNewest` 的工作方式
 

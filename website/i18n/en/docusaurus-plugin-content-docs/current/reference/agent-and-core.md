@@ -27,6 +27,8 @@ function start(
     system?: string;
     tools?: Toolset;
     window?: number;
+    view?: Rewrite | Rewrite[];
+    remember?: Rewrite | Rewrite[];
   },
 ): Session;
 ```
@@ -36,7 +38,8 @@ function start(
 - `tools`: `run.tools ?? options?.tools ?? direct` (CLI `--tools` overrides `options.tools`).
 - `system`: Base prompt is `options?.system ?? CODING_AGENT`; if the active `Toolset` defines `guidelines`, they are appended separated by `"\n\n"`.
 - `window`: `run.window ?? options?.window ?? run.io.model.contextWindow` (the CLI sets `run.window` to `--window` or the model window).
-- `signal` and `remember`: Taken from `run.signal` and `run.remember` (for example, CLI `--bounded`).
+- `options.view` supplies the default for `session.view`. The default for both `session.remember` and `session.recover` is `options.remember`. A third argument to any of these methods replaces its default for that call. Pass `[]` to skip the default.
+- `run.remember` is a host wrapper such as `--bounded`. It still wraps the selected history rewrite, including `[]`. Cancellation uses `run.signal`.
 
 ### Session Properties and Methods
 
@@ -46,8 +49,8 @@ function start(
 - **`session.query(context: Messages): Promise<AssistantMessage>`**: Sends one request through `run.io.llm` with the session's `system`, `context`, declared tools, and `run.signal`. Burns 1 fuel and emits an `llm` event, but **does not increment or commit a turn** and **does not emit a `turn` event**.
 - **`session.isOverflow(reply: AssistantMessage): boolean`**: Uses `run.io.isOverflow(reply)` when provided. Otherwise Pi checks for input overflow using `run.io.model.contextWindow`.
 - **`session.execute(reply: AssistantMessage, context: Messages, turn: number, options?: { parallel?: boolean }): Promise<ToolResultMessage[]>`**: Executes tool calls in `reply` using `context` (the actual message list the model saw this turn, passed as `{ assistant: reply, messages: [...context, reply] }`). Resets the consecutive overflow streak and always emits **1** `{ type: "turn", turn, reply, results }` event — even on a final text-only reply (`results` is `[]`). Replies cut off by `stopReason === "length"` receive error `ToolResultMessage` entries instead of executing possibly truncated arguments; calls to undeclared tools receive `Tool <name> not found` error results.
-- **`session.remember(history: Messages, turn: number, rewrites?: Rewrite | Rewrite[]): Promise<Messages>`**: Runs an optional rewrite after a non-stopping turn with `phase: "remember"` and `turn` (accepts a single `Rewrite`, a `Rewrite[]` array run left to right, or identity if omitted). Wrapped by `run.remember` when set (for example, CLI `--bounded`). Reassign the returned array to `history`.
-- **`session.recover(history: Messages, turn: number, rewrites?: Rewrite | Rewrite[]): Promise<Messages | undefined>`**: Called when `session.isOverflow(reply)` is `true`. Runs the optional rewrite (single `Rewrite`, array, or identity by default), wrapped by `run.remember` (so recovery can shrink history even for `none` under `--bounded`), with `phase: "remember"` and `overflow: true` (forcing `defineCompaction` triggers to fire). Returns the smaller `Messages` when `messageTokens(compacted) < messageTokens(history)` and consecutive overflow retries are `<= 2`; otherwise returns `undefined` so the caller exits with `reason: "context_overflow"`.
+- **`session.remember(history: Messages, turn: number, rewrites?: Rewrite | Rewrite[]): Promise<Messages>`**: Runs an optional rewrite after a non-stopping turn with `phase: "remember"` and `turn` (accepts a single `Rewrite`, a `Rewrite[]` array run left to right, or the configured history policy). Wrapped by `run.remember` when set (for example, CLI `--bounded`). Reassign the returned array to `history`.
+- **`session.recover(history: Messages, turn: number, rewrites?: Rewrite | Rewrite[]): Promise<Messages | undefined>`**: Called when `session.isOverflow(reply)` is `true`. Runs the optional rewrite (single `Rewrite`, array, or the configured history policy), wrapped by `run.remember` (so recovery can shrink history even for `none` under `--bounded`), with `phase: "remember"` and `overflow: true` (forcing `defineCompaction` triggers to fire). Returns the smaller `Messages` when `messageTokens(compacted) < messageTokens(history)` and consecutive overflow retries are `<= 2`; otherwise returns `undefined` so the caller exits with `reason: "context_overflow"`.
 
 ### Errors, Turns, and Events Contract
 

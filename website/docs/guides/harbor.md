@@ -112,6 +112,8 @@ uv run --no-project analysis/summarize.py jobs/exp-w64k --out /tmp/exp-summary
 
 脚本会在输出目录写出 `per_style.md`、`per_style.csv`、`trials.csv`、`matrix.csv` 与 `tasks.md`。在作业运行途中，也可以加 `--progress --expected <总试验数>` 快速查看当前完成进度与累计模型花费。
 
+汇总按模型、推理档位、风格与窗口分组，再按完整任务名选取最近的 `--attempts` 次计分结果。预实验和正式实验分别指定作业目录，便于独立比较。
+
 `trials.csv` 和 `per_style.csv` 分列规划费用 `plan_cost`、摘要费用 `comp_cost` 和排除回放的在线请求费用 `live_cost`。总成本包含整条轨迹。`--progress` 的 `spent` 统计所有尝试的在线请求，包括基础设施故障。旧日志没有请求用途，摘要费用按事件顺序估算，无法单独还原规划费用。
 
 ## 容器运行注意事项

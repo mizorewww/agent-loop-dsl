@@ -112,6 +112,8 @@ uv run --no-project analysis/summarize.py jobs/exp-w64k --out /tmp/exp-summary
 
 This writes `per_style.md`, `per_style.csv`, `trials.csv`, `matrix.csv`, and `tasks.md` into `/tmp/exp-summary`. While a job is still running, pass `--progress --expected <total_trials>` to check completion counts and cumulative token cost.
 
+Reports group trials by model, thinking level, style and window, then keep the latest `--attempts` scored runs per full task name. Supply separate job directories for pilot and formal results.
+
 `trials.csv` and `per_style.csv` separate planning (`plan_cost`), summarization (`comp_cost`) and online requests excluding replay (`live_cost`). Total cost covers the whole trajectory. The `spent` figure in `--progress` includes online calls from all attempts, including infrastructure failures. Older logs lack purpose labels, so summary cost is inferred from event order and planning cost cannot be isolated.
 
 ## Container Notes

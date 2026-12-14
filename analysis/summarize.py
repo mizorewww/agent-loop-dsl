@@ -12,7 +12,7 @@ Scoring rules:
 - A trial is *infra* (excluded) when Harbor's error is an environment/verifier/API problem
   (image pull, docker, verifier timeout or missing reward, model API outage), or dslh stopped
   with an error that is a model-API transport/5xx/429 failure.
-- When the same (style, window, task) has more scored trials than attempts (re-runs), the latest
+- When the same (style, window, model, thinking, task) has more scored trials than attempts (re-runs), the latest
   ones are kept; infra trials are dropped whenever a scored trial exists for that slot.
 Cost: with prices (--price-input/--price-cached-input/--price-output, or the DSLH_MODEL_PRICE_* env vars,
 USD per 1M tokens) it is recomputed from each llm event's tokens; without, the cost dslh logged per call
@@ -133,7 +133,8 @@ def load_trial(d: Path) -> dict | None:
         return None
     if "task_name" not in r or not r.get("agent_info"):
         return None
-    kw = (r.get("config") or {}).get("agent", {}).get("kwargs", {}) or {}
+    agent = (r.get("config") or {}).get("agent") or {}
+    kw = agent.get("kwargs") or {}
     style, window = kw.get("style"), int(kw.get("window") or 0)
     if not style:
         return None
@@ -177,8 +178,10 @@ def load_trial(d: Path) -> dict | None:
         reward = 0.0
 
     return {
-        "job": d.parent.name, "trial": d.name, "task": r["task_name"].split("/")[-1],
-        "style": style, "window": window, "thinking": kw.get("thinking") or (summary or {}).get("thinking") or "",
+        "job": d.parent.name, "trial": d.name, "task": r["task_name"],
+        "style": style, "window": window,
+        "model": agent.get("model_name") or (summary or {}).get("model") or "",
+        "thinking": kw.get("thinking") or (summary or {}).get("thinking") or "",
         "finished_at": r.get("finished_at") or "",
         "scored": scored, "infra_reason": infra_reason or "", "exception": etype or "",
         "reward": reward if scored else None, "exit": exit_reason, "dslh_exit": dslh_exit or "",
@@ -206,11 +209,15 @@ def collect(jobs: list[Path]) -> list[dict]:
     return rows
 
 
+def condition(row: dict) -> tuple:
+    return row["style"], row["window"], row["model"], row["thinking"]
+
+
 def select(rows: list[dict], attempts: int) -> list[dict]:
     """Per slot keep the latest `attempts` scored trials; infra trials only if nothing scored."""
     slots = defaultdict(list)
     for r in rows:
-        slots[(r["style"], r["window"], r["task"])].append(r)
+        slots[condition(r), r["task"]].append(r)
     out = []
     for rs in slots.values():
         rs.sort(key=lambda r: r["finished_at"])
@@ -269,10 +276,16 @@ def context_cols(summary: dict | None) -> dict:
 def per_style(sel: list[dict]) -> list[dict]:
     groups = defaultdict(list)
     for r in sel:
-        groups[(r["style"], r["window"])].append(r)
+        groups[condition(r)].append(r)
     order = {s: i for i, s in enumerate(STYLES)}
     out = []
-    for (style, window), rs in sorted(groups.items(), key=lambda kv: (kv[0][1], order.get(kv[0][0].split("+")[0], 99), kv[0][0])):
+    def sort_key(key):
+        style, window, model, thinking = key
+        return model, thinking, window, order.get(style.split("+")[0], 99), style
+
+    for key in sorted(groups, key=sort_key):
+        style, window, model, thinking = key
+        rs = groups[key]
         sc = [r for r in rs if r["scored"]]
         by_task = defaultdict(list)
         for r in sc:
@@ -283,7 +296,8 @@ def per_style(sel: list[dict]) -> list[dict]:
         total_cost = sum(r["cost"] for r in sc)
         inp, cr = sum(r["input"] for r in sc), sum(r["cacheRead"] for r in sc)
         row = {
-            "style": style, "window": window, "n_scored": len(sc),
+            "style": style, "window": window, "model": model, "thinking": thinking,
+            "n_scored": len(sc),
             "n_infra": sum(1 for r in rs if not r["scored"]), "passes": passes,
             "pass_rate": (st.fmean(per_task) if per_task else float("nan")), "ci_lo": lo, "ci_hi": hi,
             "mean_reward": mean([r["reward"] for r in sc]),
@@ -333,13 +347,13 @@ def fmt(v, kind=""):
 
 
 def markdown(stats: list[dict]) -> str:
-    h = ("| style | win | pass (95% CI) | n scored | n infra | $/trial mean / med | $/pass | cache hit "
+    h = ("| model | thinking | style | win | pass (95% CI) | n scored | n infra | $/trial mean / med | $/pass | cache hit "
          "| turns | compactions (trials w/ ≥1) | comp. cost share | peak ctx med / max "
          "| exits c/fuel/ovf/to/err | fallbacks | post-comp. ctx | agent min (med) |")
     lines = [h, "|" + "---|" * (h.count("|") - 1)]
     for s in stats:
         lines.append(
-            f"| {s['style']} | {s['window'] // 1024}K | {fmt(s['pass_rate'], 'pct')} "
+            f"| {s['model']} | {s['thinking']} | {s['style']} | {s['window'] // 1024}K | {fmt(s['pass_rate'], 'pct')} "
             f"({fmt(s['ci_lo'], 'pct')}–{fmt(s['ci_hi'], 'pct')}) | {s['n_scored']} | {s['n_infra']} "
             f"| {fmt(s['cost_mean'], 'usd')} / {fmt(s['cost_median'], 'usd')} | {fmt(s['cost_per_pass'], 'usd')} "
             f"| {fmt(s['cache_hit'], 'pct')} | {fmt(s['turns_mean'])} "
@@ -389,27 +403,26 @@ def main():
     out = a.out
     out.mkdir(parents=True, exist_ok=True)
     stats = per_style(sel)
-    write_csv(out / "trials.csv", sorted(sel, key=lambda r: (r["window"], r["style"], r["task"])))
+    write_csv(out / "trials.csv", sorted(sel, key=lambda r: (condition(r), r["task"])))
     write_csv(out / "per_style.csv", stats)
     (out / "per_style.md").write_text(markdown(stats))
 
     # task x style matrix (1 pass / 0 fail / blank infra); attempts averaged
-    cols = sorted({(r["style"], r["window"]) for r in sel},
-                  key=lambda k: (k[1], STYLES.index(k[0].split("+")[0]) if k[0].split("+")[0] in STYLES else 99, k[0]))
+    cols = [condition(row) for row in stats]
     cell = defaultdict(list)
     for r in sc:
-        cell[(r["task"], r["style"], r["window"])].append(1.0 if r["reward"] >= 1.0 else 0.0)
+        cell[r["task"], condition(r)].append(1.0 if r["reward"] >= 1.0 else 0.0)
     tasks = sorted({r["task"] for r in sel})
     with (out / "matrix.csv").open("w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["task"] + [f"{s}-w{wd}" for s, wd in cols] + ["solved_by"])
+        w.writerow(["task"] + [f"{s}-w{w}/{m}/{t}" for s, w, m, t in cols] + ["solved_by"])
         for t in tasks:
-            vals = [cell.get((t, s, wd)) for s, wd in cols]
+            vals = [cell.get((t, col)) for col in cols]
             w.writerow([t] + ["" if v is None else f"{st.fmean(v):g}" for v in vals]
                        + [sum(1 for v in vals if v and max(v) > 0)])
     none, every = [], []
     for t in tasks:
-        vals = [cell.get((t, s, wd)) for s, wd in cols]
+        vals = [cell.get((t, col)) for col in cols]
         got = [v for v in vals if v is not None]
         if got and all(max(v) == 0 for v in got):
             none.append(t)

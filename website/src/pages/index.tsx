@@ -12,7 +12,17 @@ const GITHUB = 'https://github.com/mizorewww/agent-loop-dsl';
 
 const EXAMPLES: {id: string; code: string; caption: ReactNode}[] = [
   {
-    id: 'minimal',
+    id: 'agent',
+    code: `import { agent, maskObservations, piCompact } from "./src/dsl";
+
+const view = maskObservations({ keepLast: 5 });
+const remember = piCompact();
+
+export default agent({ view, remember });`,
+    caption: <Translate id="homepage.example.agent">定义本轮可见的消息和下一轮保留的历史。</Translate>,
+  },
+  {
+    id: 'start',
     code: `import { start, toolCalls, type Program } from "./src/dsl";
 
 const main: Program = async (task, run) => {
@@ -22,14 +32,12 @@ const main: Program = async (task, run) => {
   for (let turn = 1; ; turn++) {
     const reply = await session.query(history);
     if (session.isOverflow(reply)) {
-      const smaller = await session.recover(history, turn);
-      if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
-      history = smaller;
-      continue;
+      return { messages: history, turns: turn, reason: "context_overflow" };
     }
 
     const results = await session.execute(reply, history, turn);
     history = [...history, reply, ...results];
+
     if (toolCalls(reply).length === 0) {
       return { messages: history, turns: turn, reason: "completed" };
     }
@@ -37,77 +45,30 @@ const main: Program = async (task, run) => {
 };
 
 export default main;`,
-    caption: (
-      <Translate id="homepage.example.minimal">
-        最小显式 loop：查询模型、执行工具，并在模型不再调用工具时结束。
-      </Translate>
-    ),
+    caption: <Translate id="homepage.example.start">展开循环，直接修改请求、工具执行和停止的顺序。</Translate>,
   },
   {
-    id: 'view',
-    code: `import { maskObservations, start, toolCalls, type Program } from "./src/dsl";
+    id: 'compaction',
+    code: `import { agent, compaction, splitByTokens, windowUsed } from "./src/dsl";
 
-const main: Program = async (task, run) => {
-  const session = start(task, run, { view: maskObservations({ keepLast: 5 }) });
-  let history = [session.task];
+const PROMPT = "Update the previous summary. Keep user constraints, decisions, changed files, failing tests and next steps.";
 
-  for (let turn = 1; ; turn++) {
-    const context = await session.view(history, turn);
-    const reply = await session.query(context);
-    if (session.isOverflow(reply)) {
-      const smaller = await session.recover(history, turn);
-      if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
-      history = smaller;
-      continue;
-    }
+export const rollingSummary = compaction({
+  name: "rolling-summary",
+  when: windowUsed(0.8),
 
-    const results = await session.execute(reply, context, turn);
-    history = [...history, reply, ...results];
-    if (toolCalls(reply).length === 0) {
-      return { messages: history, turns: turn, reason: "completed" };
-    }
-  }
-};
+  async rewrite(history, { summarize }) {
+    const [task, ...work] = history;
+    const [older, recent] = splitByTokens(work, 16_000);
+    if (!task || !older.length) return history;
 
-export default main;`,
-    caption: (
-      <Translate id="homepage.example.view">
-        用 session.view 遮盖旧工具输出：只改变模型所见 context，完整 history 保持不变。
-      </Translate>
-    ),
+    const summary = await summarize([task, ...older], { prompt: PROMPT, maxTokens: 2_000 });
+    return [task, summary, ...recent];
   },
-  {
-    id: 'remember',
-    code: `import { piCompact, start, toolCalls, type Program } from "./src/dsl";
+});
 
-const main: Program = async (task, run) => {
-  const session = start(task, run, { remember: piCompact() });
-  let history = [session.task];
-
-  for (let turn = 1; ; turn++) {
-    const reply = await session.query(history);
-    if (session.isOverflow(reply)) {
-      const smaller = await session.recover(history, turn);
-      if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
-      history = smaller;
-      continue;
-    }
-
-    const results = await session.execute(reply, history, turn);
-    history = [...history, reply, ...results];
-    if (toolCalls(reply).length === 0) {
-      return { messages: history, turns: turn, reason: "completed" };
-    }
-    history = await session.remember(history, turn);
-  }
-};
-
-export default main;`,
-    caption: (
-      <Translate id="homepage.example.remember">
-        在非结束轮用 session.remember 持久化压缩 history，溢出时用同一 rewrite 恢复。
-      </Translate>
-    ),
+export default agent({ remember: rollingSummary });`,
+    caption: <Translate id="homepage.example.compaction">把旧消息替换为摘要，保留原始任务和近期记录。</Translate>,
   },
 ];
 

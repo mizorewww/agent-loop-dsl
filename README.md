@@ -1,8 +1,12 @@
 # agent-loop-dsl
 
-Write a coding agent as a TypeScript loop. The loop shows what the model sees, which tools run, what stays in history, and when to stop. `dslh` runs your loop or one of 11 built-in styles and logs the calls and compactions.
+**Write agent algorithms as executable pseudocode.** Move one model call to change when the agent plans. Change one return value to decide what it remembers. Read the research philosophy in [English](website/i18n/en/docusaurus-plugin-content-docs/current/research-philosophy.md) or [中文](website/docs/research-philosophy.md).
 
-**Write agent algorithms as executable pseudocode.** Move one model call to change when the agent plans. Change one return value to decide what it remembers. Read our research philosophy in [English](website/i18n/en/docusaurus-plugin-content-docs/current/research-philosophy.md) or [中文](website/docs/research-philosophy.md).
+| What do you want to change? | Start here |
+| --- | --- |
+| Compare context policies | [`agent`](examples/context-study.ts) |
+| Change the order of model and tool calls | [`start`](examples/steering.ts) |
+| Decide what survives a summary | [`compaction`](examples/rolling-summary.ts) |
 
 Start with [the baseline](src/styles/none.ts). All 11 styles share [one explicit loop](src/loop.ts), so you can compare [masking old outputs](src/styles/swe-agent.ts) and [summarizing history](src/styles/pi.ts) side by side. The control flow takes inspiration from [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent). [Pi](https://github.com/earendil-works/pi) provides model and tool support.
 
@@ -28,14 +32,12 @@ const main: Program = async (task, run) => {
   for (let turn = 1; ; turn++) {
     const reply = await session.query(history);
     if (session.isOverflow(reply)) {
-      const smaller = await session.recover(history, turn);
-      if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
-      history = smaller;
-      continue;
+      return { messages: history, turns: turn, reason: "context_overflow" };
     }
 
     const results = await session.execute(reply, history, turn);
     history = [...history, reply, ...results];
+
     if (toolCalls(reply).length === 0) {
       return { messages: history, turns: turn, reason: "completed" };
     }
@@ -47,7 +49,7 @@ export default main;
 
 Follow the normal path first. `query` asks the model for a reply. `execute` runs the requested tools and records a turn, even if the reply contains only text. The loop appends the reply and results to `history`. A reply with no tool calls ends the loop. To require passing tests, [check them before returning](website/i18n/en/docusaurus-plugin-content-docs/current/changing-the-loop.md).
 
-When the provider reports an input overflow, the loop skips tool execution. `recover` allows at most two consecutive retries and only if the history shrinks. Here there is no compaction policy, so recovery normally returns `undefined`. Try `--bounded 0.8` to enable a fallback.
+This minimal loop stops on overflow. The [built-in loop](src/loop.ts) can also use its memory policy to shrink the history and retry.
 
 ## Steer or stop a running loop
 

@@ -17,14 +17,12 @@ const main: Program = async (task, run) => {
   for (let turn = 1; ; turn++) {
     const reply = await session.query(history);
     if (session.isOverflow(reply)) {
-      const smaller = await session.recover(history, turn);
-      if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
-      history = smaller;
-      continue;
+      return { messages: history, turns: turn, reason: "context_overflow" };
     }
 
     const results = await session.execute(reply, history, turn);
     history = [...history, reply, ...results];
+
     if (toolCalls(reply).length === 0) {
       return { messages: history, turns: turn, reason: "completed" };
     }
@@ -42,7 +40,7 @@ bun src/cli.ts --program my-loop.ts --model glm-5.3-flash --instruction task.md 
 
 On a normal turn, `query` gets a reply, `execute` runs its tool calls, and `history` grows by both. Even a final text-only reply passes through `execute` so that last turn is recorded. Stopping when `toolCalls(reply).length === 0` returns `"completed"`, which only means the model asked for no more tools—not that tests passed. Unlike mini-swe-agent, which ends on an explicit terminal submission, this loop stops on a reply with no tool calls.
 
-If the provider reports that the input exceeded the context window, `recover` tries to shrink `history` and retry, or stops with `"context_overflow"`. When you do not need custom branches, `agent(spec)` is an optional shortcut for the default loop.
+This minimal loop stops on overflow. The built-in `agent` loop can also use its memory policy to shrink the history and retry.
 
 Read our [research philosophy](./research-philosophy) to see how one line can express an experiment.
 

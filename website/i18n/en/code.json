@@ -2,14 +2,14 @@
   "homepage.cta.start": {
     "message": "Get started"
   },
-  "homepage.example.minimal": {
-    "message": "Minimal explicit loop: query the model, execute tools, and stop when no tools are called."
+  "homepage.example.agent": {
+    "message": "Choose what the model sees now and what survives into the next turn."
   },
-  "homepage.example.remember": {
-    "message": "Persistently compact history after nonterminal turns with session.remember, and recover on overflow with the same rewrite."
+  "homepage.example.compaction": {
+    "message": "Replace older work with a summary and keep the task and recent turns."
   },
-  "homepage.example.view": {
-    "message": "Mask old tool outputs with session.view: only the model's context changes while history stays intact."
+  "homepage.example.start": {
+    "message": "Write out the loop to change when the model responds, tools run and the agent stops."
   },
   "homepage.hero.lede": {
     "message": "Write explicit agent loops and context compaction in plain TypeScript, and compare them under the same conditions."

@@ -17,14 +17,12 @@ const main: Program = async (task, run) => {
   for (let turn = 1; ; turn++) {
     const reply = await session.query(history);
     if (session.isOverflow(reply)) {
-      const smaller = await session.recover(history, turn);
-      if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
-      history = smaller;
-      continue;
+      return { messages: history, turns: turn, reason: "context_overflow" };
     }
 
     const results = await session.execute(reply, history, turn);
     history = [...history, reply, ...results];
+
     if (toolCalls(reply).length === 0) {
       return { messages: history, turns: turn, reason: "completed" };
     }
@@ -42,7 +40,7 @@ bun src/cli.ts --program my-loop.ts --model glm-5.3-flash --instruction task.md 
 
 正常一轮里，`query` 向模型要回复，`execute` 执行其中的工具调用，再把两者追加到 `history`。即使最后一轮回复只含文本，也会经过 `execute`，好让这一轮被记录下来。当 `toolCalls(reply).length === 0` 时返回 `"completed"`，这只说明模型不再请求工具，不代表测试已经通过。与 mini-swe-agent 靠终端里的显式提交指令结束不同，这里以模型不再调用工具作为停止信号。
 
-只有当模型服务报告输入超过上下文窗口时，才进入 `recover` 尝试缩小 `history` 后重试；缩不小就以 `"context_overflow"` 结束。若不需要自定义分支，也可以选用快捷写法 `agent(spec)`。
+这段最小循环在上下文溢出时结束。内置的 `agent` 循环也可以用记忆策略缩短历史后重试。
 
 读[研究哲学](./research-philosophy)，看看如何用一行代码表达一次实验改动。
 

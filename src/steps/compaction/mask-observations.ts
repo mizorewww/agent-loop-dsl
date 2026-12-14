@@ -6,10 +6,12 @@ function observationIndices(history: Messages) {
   return history.flatMap((message, index) => message.role === "toolResult" ? [index] : []);
 }
 
-function maskOldResults(history: Messages, keepFirst: number, keepLast: number): Messages {
+/** Mask a message list directly, e.g. before deciding whether to pay for a summary. */
+export function maskOldResults(history: Messages, { keepLast = 5, keepFirst = 0 } = {}): Messages {
   const indices = observationIndices(history);
   const hidden = new Set(indices.slice(keepFirst, indices.length - keepLast));
 
+  if (!hidden.size) return history;
   return history.map((message, index) => {
     if (message.role !== "toolResult" || !hidden.has(index)) return message;
     const lines = textOf(message).split("\n").length;
@@ -22,6 +24,6 @@ export function maskObservations({ keepLast = 5, keepFirst = 0 } = {}) {
   return defineCompaction({
     name: "mask-observations",
     when: (history) => observationIndices(history).length > keepFirst + keepLast,
-    rewrite: (history) => maskOldResults(history, keepFirst, keepLast),
+    rewrite: (history) => maskOldResults(history, { keepFirst, keepLast }),
   });
 }

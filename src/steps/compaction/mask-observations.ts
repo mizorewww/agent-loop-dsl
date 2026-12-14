@@ -9,9 +9,9 @@ function observationIndices(history: Messages) {
 /** Mask a message list directly, e.g. before deciding whether to pay for a summary. */
 export function maskOldResults(history: Messages, { keepLast = 5, keepFirst = 0 } = {}): Messages {
   const indices = observationIndices(history);
-  const hidden = new Set(indices.slice(keepFirst, indices.length - keepLast));
+  if (indices.length <= keepFirst + keepLast) return history;
 
-  if (!hidden.size) return history;
+  const hidden = new Set(indices.slice(keepFirst, indices.length - keepLast));
   return history.map((message, index) => {
     if (message.role !== "toolResult" || !hidden.has(index)) return message;
     const lines = textOf(message).split("\n").length;

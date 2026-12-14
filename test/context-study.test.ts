@@ -23,6 +23,12 @@ test("the four conditions separate what the model sees from what the agent keeps
   expect(summary.history.length).toBeLessThan(baseline.history.length);
 });
 
+test("masking keeps short histories intact even when called without a trigger", async () => {
+  const short = await history(4);
+  expect(maskOldResults(short, { keepLast: 5 })).toBe(short);
+  expect(maskOldResults(short, { keepFirst: 2, keepLast: 3 })).toBe(short);
+});
+
 test("hybrid skips the summary when masking is enough and pays for one otherwise", async () => {
   const { io, world } = fakeIO();
   const session = start("task", { io, window: 32_768 }, { remember: hybrid });

@@ -43,31 +43,27 @@ export function makeContext(task: string, run: Run, options: SessionOptions = {}
   };
 }
 
-/** Shared consecutive-overflow accounting: recover at most 2 times in a row, and only if messageTokens strictly shrinks. */
-export function createOverflowGuard() {
-  let overflows = 0;
-  return {
-    reset() { overflows = 0; },
-    async tryCompact(messages: Messages, compact: () => Messages | Promise<Messages>): Promise<Messages | undefined> {
-      if (++overflows > 2) return undefined;
-      const smaller = await compact();
-      return messageTokens(smaller) < messageTokens(messages) ? smaller : undefined;
-    },
-  };
+export function historyPolicy(run: Run, steps?: OneOrMany<Rewrite>): Rewrite {
+  const remember = chain(steps, "remember");
+  return run.remember ? run.remember(remember) : remember;
 }
 
-/** Create a fresh per-run session from (task, run, options?), honoring run overrides (tools, window, remember). */
-export function start(task: string, run: Run, options?: SessionOptions) {
+/** Retry a rejected request only when the memory policy frees space. */
+export async function recover(history: Messages, ctx: Ctx, remember: Rewrite, attempt: number) {
+  if (attempt > 2) return undefined;
+  const smaller = await remember(history, { ...ctx, phase: "remember", overflow: true });
+  return messageTokens(smaller) < messageTokens(history) ? smaller : undefined;
+}
+
+export function start(task: string, run: Run, options: SessionOptions = {}) {
   const ctx = makeContext(task, run, options);
-  const overflow = createOverflowGuard();
-  // Reuse the CLI wrapper across normal turns and retries when the caller reuses the same policy.
-  let cached: { input: OneOrMany<Rewrite> | undefined; wrapped: Rewrite } | undefined;
-  function historyPolicy(rewrites?: OneOrMany<Rewrite>): Rewrite {
-    if (cached && cached.input === rewrites) return cached.wrapped;
-    const base = chain(rewrites, "remember");
-    const wrapped = run.remember ? run.remember(base) : base;
-    cached = { input: rewrites, wrapped };
-    return wrapped;
+  const view = chain(options.view, "view");
+  let retries = 0;
+  let memory: Rewrite | undefined;
+
+  function policy(override?: OneOrMany<Rewrite>) {
+    if (override) return historyPolicy(run, override);
+    return memory ??= historyPolicy(run, options.remember);
   }
 
   return {
@@ -75,8 +71,9 @@ export function start(task: string, run: Run, options?: SessionOptions) {
     ask(history: Messages, prompt: string): Promise<string> {
       return askInContext(history, prompt, ctx, { purpose: "plan" });
     },
-    async view(history: Messages, turn: number, rewrites = options?.view): Promise<Messages> {
-      return chain(rewrites, "view")(history, { ...ctx, turn });
+    async view(history: Messages, turn: number, override?: OneOrMany<Rewrite>): Promise<Messages> {
+      const project = override ? chain(override, "view") : view;
+      return project(history, { ...ctx, turn });
     },
     /** Ask the model without committing a turn. You can sample multiple replies before choosing one. */
     query(context: Messages): Promise<AssistantMessage> {
@@ -87,17 +84,16 @@ export function start(task: string, run: Run, options?: SessionOptions) {
     },
     /** Execute the chosen reply against its input and record the turn, including a final text-only reply. */
     async execute(reply: AssistantMessage, context: Messages, turn: number, options?: { parallel?: boolean }): Promise<ToolResultMessage[]> {
-      overflow.reset();
+      retries = 0;
       const results = await runTools(options)(reply, { ...ctx, turn, context });
       run.io.emit({ type: "turn", turn, reply, results });
       return results;
     },
-    async remember(history: Messages, turn: number, rewrites = options?.remember): Promise<Messages> {
-      return historyPolicy(rewrites)(history, { ...ctx, turn, phase: "remember" });
+    async remember(history: Messages, turn: number, override?: OneOrMany<Rewrite>): Promise<Messages> {
+      return policy(override)(history, { ...ctx, turn, phase: "remember" });
     },
-    recover(history: Messages, turn: number, rewrites = options?.remember): Promise<Messages | undefined> {
-      const compact = historyPolicy(rewrites);
-      return overflow.tryCompact(history, () => compact(history, { ...ctx, turn, phase: "remember", overflow: true }));
+    recover(history: Messages, turn: number, override?: OneOrMany<Rewrite>): Promise<Messages | undefined> {
+      return recover(history, { ...ctx, turn }, policy(override), ++retries);
     },
   };
 }

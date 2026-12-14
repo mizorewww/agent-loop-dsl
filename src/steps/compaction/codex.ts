@@ -1,4 +1,3 @@
-import type { Ctx, Messages } from "../../core/types";
 import { askInContext, defineCompaction, keepLastTokens, windowUsed } from "../../lib/compaction";
 import { handoffMessage } from "../../lib/msg";
 
@@ -20,18 +19,17 @@ interface CodexOptions {
   maxTokens?: number;
 }
 
-async function createHandoff(history: Messages, ctx: Ctx, userBudget: number, maxTokens?: number) {
-  const summary = await askInContext(history, PROMPT, ctx, { maxTokens });
-  const users = history.filter((m) => m.role === "user");
-  const recentUsers = keepLastTokens(users, userBudget);
-  const note = handoffMessage("codex-summary", `${PREFIX}\n${summary}`, history);
-  return [...recentUsers, note];
-}
-
 export function codexCompact({ threshold = 0.9, userBudget = 20_000, maxTokens }: CodexOptions = {}) {
   return defineCompaction({
     name: "codex",
     when: windowUsed(threshold),
-    rewrite: (history, ctx) => createHandoff(history, ctx, userBudget, maxTokens),
+
+    async rewrite(history, ctx) {
+      const summary = await askInContext(history, PROMPT, ctx, { maxTokens });
+      const users = history.filter((m) => m.role === "user");
+      const recentUsers = keepLastTokens(users, userBudget);
+      const handoff = handoffMessage("codex-summary", `${PREFIX}\n${summary}`, history);
+      return [...recentUsers, handoff];
+    },
   });
 }

@@ -1,4 +1,4 @@
-import type { Ctx, Messages } from "../../core/types";
+import type { Messages } from "../../core/types";
 import { askInContext, defineCompaction, extractXmlTag, remainingTokensBelow } from "../../lib/compaction";
 import { fileOps, handoffMessage, toolCalls } from "../../lib/msg";
 
@@ -25,34 +25,28 @@ interface ClaudeCodeOptions {
 
 /** Paths passed to file tools (directly or as literals in codemode scripts), most recent first. */
 function recentFiles(msgs: Messages) {
-  const calls = msgs.flatMap((m) => toolCalls(m));
-  const ops = calls.flatMap(fileOps);
-  const paths = ops.map((op) => op.path);
-  const newestFirst = paths.toReversed();
-  return [...new Set(newestFirst)];
+  const paths = msgs.flatMap(toolCalls).flatMap(fileOps).map((op) => op.path);
+  return [...new Set(paths.toReversed())];
 }
 
-/** Attach the current contents of recently used files after the model's nine-section summary. */
-async function summarizeWithFiles(history: Messages, ctx: Ctx, options: ClaudeCodeOptions) {
-  const { maxFiles = 5, fileChars = 20_000, maxTokens } = options;
-  const answer = await askInContext(history, PROMPT, ctx, { maxTokens });
-  const summary = extractXmlTag(answer, "summary") ?? answer.replace(/<analysis>[\s\S]*?<\/analysis>/, "").trim();
-  const out = [handoffMessage("claude-code-summary", `${CONTINUE}\n${summary}`, history)];
-
-  for (const path of recentFiles(history).slice(0, maxFiles)) {
-    const text = await ctx.io.readFile(path, ctx.signal);
-    if (text === undefined) continue;
-    const note = `Note: ${path} was read before the conversation was summarized. Current contents:`;
-    out.push(handoffMessage("claude-code-file", `${note}\n${text.slice(0, fileChars)}`, history));
-  }
-  return out;
-}
-
-export function claudeCodeCompact({ maxFiles, fileChars, maxTokens }: ClaudeCodeOptions = {}) {
-  const options = { maxFiles, fileChars, maxTokens };
+export function claudeCodeCompact({ maxFiles = 5, fileChars = 20_000, maxTokens }: ClaudeCodeOptions = {}) {
   return defineCompaction({
     name: "claude-code",
     when: remainingTokensBelow((window) => Math.min(33_000, window / 4)),
-    rewrite: (history, ctx) => summarizeWithFiles(history, ctx, options),
+
+    async rewrite(history, ctx) {
+      const answer = await askInContext(history, PROMPT, ctx, { maxTokens });
+      const summary = extractXmlTag(answer, "summary") ?? answer.replace(/<analysis>[\s\S]*?<\/analysis>/, "").trim();
+      const handoff = handoffMessage("claude-code-summary", `${CONTINUE}\n${summary}`, history);
+
+      const files = [];
+      for (const path of recentFiles(history).slice(0, maxFiles)) {
+        const text = await ctx.io.readFile(path, ctx.signal);
+        if (text === undefined) continue;
+        const note = `Note: ${path} was read before the conversation was summarized. Current contents:`;
+        files.push(handoffMessage("claude-code-file", `${note}\n${text.slice(0, fileChars)}`, history));
+      }
+      return [handoff, ...files];
+    },
   });
 }

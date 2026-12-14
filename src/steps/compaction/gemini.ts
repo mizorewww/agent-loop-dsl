@@ -45,19 +45,18 @@ async function draftAndVerify(older: Messages, ctx: Ctx, maxTokens?: number) {
   return summaryText(second, "snapshot", cap) || draft;
 }
 
-async function createSnapshot(history: Messages, ctx: Ctx, preserve: number, maxTokens?: number) {
-  const [older, recent] = splitByTokens(history, preserve * estimate(history));
-  if (!older.length) return history;
-
-  const snapshot = unwrap(await draftAndVerify(older, ctx, maxTokens));
-  const note = handoffMessage(SNAPSHOT, `<state_snapshot>\n${snapshot}\n</state_snapshot>`, history);
-  return [note, ...recent];
-}
-
 export function geminiCompact({ threshold = 0.5, preserve = 0.3, maxTokens }: GeminiOptions = {}) {
   return defineCompaction({
     name: "gemini",
     when: windowUsed(threshold),
-    rewrite: (history, ctx) => createSnapshot(history, ctx, preserve, maxTokens),
+
+    async rewrite(history, ctx) {
+      const [older, recent] = splitByTokens(history, preserve * estimate(history));
+      if (!older.length) return history;
+
+      const snapshot = unwrap(await draftAndVerify(older, ctx, maxTokens));
+      const note = handoffMessage(SNAPSHOT, `<state_snapshot>\n${snapshot}\n</state_snapshot>`, history);
+      return [note, ...recent];
+    },
   });
 }

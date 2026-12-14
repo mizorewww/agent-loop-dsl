@@ -29,21 +29,49 @@ export const overhead = (msgs: Messages): number => Math.max(0, tokens(msgs) - m
  *  `splitByTokens` and `keepLastTokens`); `messageTokens` uses pi-ai's chars / 3.5, the scale of `tokens`. */
 export const estimate = (msgs: Messages): number => msgs.reduce((n, m) => n + estimateTokens(m), 0);
 
-/** Trigger: the messages take more than `fraction` of the context window. */
+/** Any predicate works. Token-based predicates also expose their threshold for the thrash check. */
+export interface CompactionCondition {
+  (history: Messages, ctx: Ctx): boolean;
+  trigger?: (ctx: Ctx) => number;
+}
+
+function tokenThreshold(trigger: (ctx: Ctx) => number) {
+  function when(history: Messages, ctx: Ctx) {
+    return tokens(history) > trigger(ctx);
+  }
+  when.trigger = trigger;
+  return when;
+}
+
+/** Fire strictly above a fraction of the window. */
+export function windowUsed(fraction: number) {
+  return tokenThreshold((ctx) => fraction * ctx.window);
+}
+
+/** Reserve a fixed number of tokens or scale the reserve to the current window. */
+export function remainingTokensBelow(reserve: number | ((window: number) => number)) {
+  return tokenThreshold(({ window }) => {
+    const reserved = typeof reserve === "number" ? reserve : reserve(window);
+    return window - reserved;
+  });
+}
+
+/** Original predicate-only API. Used alone, it opts out of the thrash check. */
 export const overWindow = (fraction: number) => (msgs: Messages, ctx: Ctx) => tokens(msgs) > fraction * ctx.window;
 
-/** `when` and `trigger` for a compaction that fires past a fraction of the window. */
-export const pastWindow = (fraction: number) => ({ when: overWindow(fraction), trigger: (ctx: Ctx) => fraction * ctx.window });
+/** Compatibility for existing specs that spread `...pastWindow(fraction)`. */
+export function pastWindow(fraction: number) {
+  return { when: overWindow(fraction), trigger: (ctx: Ctx) => fraction * ctx.window };
+}
 
 /** Default anti-thrash margin δ, as a fraction of the window. */
 export const THRASH_MARGIN = 0.05;
 
 export interface CompactionSpec {
   name: string;
-  when: (msgs: Messages, ctx: Ctx) => boolean;
+  when: CompactionCondition;
   rewrite: Rewrite;
-  /** The token count above which `when` fires, for the anti-thrash check. Omit for compactions whose trigger is not a
-   *  token threshold (message or observation counts): they are checked for shrinking only. */
+  /** Optional thrash threshold for custom predicates. Overrides the threshold supplied by `when`. */
   trigger?: (ctx: Ctx) => number;
   /** δ for the anti-thrash check, as a fraction of the window (default THRASH_MARGIN). */
   margin?: number;
@@ -67,7 +95,8 @@ export interface CompactionSpec {
 export function defineCompaction(c: CompactionSpec): Rewrite {
   return async (msgs, ctx) => {
     if (ctx.attempt) ctx.attempt.declared = true;
-    if (!(ctx.overflow && ctx.phase === "remember") && !c.when(msgs, ctx)) return msgs;
+    const recovering = ctx.overflow && ctx.phase === "remember";
+    if (!recovering && !c.when(msgs, ctx)) return msgs;
     if (ctx.attempt) ctx.attempt.fired = true;
     const phase = ctx.phase ?? "remember", before = tokens(msgs);
     const log = (out: Messages, after: number, error?: string) => ctx.io.emit({
@@ -76,7 +105,8 @@ export function defineCompaction(c: CompactionSpec): Rewrite {
     });
     const check = (out: Messages) => {
       const b = messageTokens(msgs), a = messageTokens(out), extra = overhead(msgs);
-      const trigger = c.trigger?.(ctx) ?? null, margin = (c.margin ?? THRASH_MARGIN) * ctx.window;
+      const trigger = c.trigger?.(ctx) ?? c.when.trigger?.(ctx) ?? null;
+      const margin = (c.margin ?? THRASH_MARGIN) * ctx.window;
       const violation = (kind: "no-shrink" | "thrash") => ctx.io.emit({
         type: "compaction-violation", name: c.name, phase, turn: ctx.turn, kind, before: b, after: a, overhead: extra,
         trigger, margin, window: ctx.window,

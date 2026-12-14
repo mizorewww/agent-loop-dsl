@@ -3,7 +3,9 @@ import { describe, expect, test } from "bun:test";
 import { agent } from "../src/agent";
 import { tally, type IOLog } from "../src/core/run";
 import type { Ctx, Event, Messages, Rewrite } from "../src/core/types";
-import { capText, defineCompaction, overWindow, summarize, tokens } from "../src/lib/compaction";
+import {
+  capText, defineCompaction, overWindow, pastWindow, remainingTokensBelow, summarize, tokens, windowUsed,
+} from "../src/lib/compaction";
 import { handoffMessage, textOf, user } from "../src/lib/msg";
 import { bounded } from "../src/steps/compaction/bounded";
 import { claudeCodeCompact } from "../src/steps/compaction/claude-code";
@@ -21,6 +23,66 @@ const setup = (window: number, o: FakeOptions & { world?: ReturnType<typeof fake
 const violations = (events: Event[]) => events.flatMap((e) => (e.type === "compaction-violation" ? [e] : []));
 const longSummary = (tokens: number) => assistant([{ type: "text", text: `<summary>${"s".repeat(tokens * 4)}</summary>` }]);
 const big = (lines: number) => Array.from({ length: lines }, (_, i) => `line ${i} ${"x".repeat(40)}`).join("\n");
+
+describe("compaction conditions", () => {
+  test("a fraction and a token reserve both exclude the exact boundary", () => {
+    const msgs = [user("a fixed amount of text")];
+    const used = tokens(msgs);
+    const { ctx } = setup(used * 2);
+    const conditions = [
+      windowUsed(0.5),
+      remainingTokensBelow(used),
+      remainingTokensBelow((window) => window / 2),
+    ];
+    for (const when of conditions) {
+      expect(when(msgs, ctx)).toBe(false);
+      expect(when(msgs, { ...ctx, window: ctx.window - 1 })).toBe(true);
+      expect(when(msgs, { ...ctx, window: ctx.window + 1 })).toBe(false);
+    }
+  });
+
+  test("fraction, reserve and legacy spread report the same thrash threshold", async () => {
+    const msgs = await history(3);
+    for (const condition of [{ when: windowUsed(0.5) }, { when: remainingTokensBelow(8_000) }, pastWindow(0.5)]) {
+      const { ctx, events } = setup(16_000);
+      const compact = defineCompaction({ name: "same", ...condition, rewrite: (m) => m });
+      await compact(msgs, ctx);
+      expect(violations(events).map((e) => [e.kind, e.trigger])).toEqual([
+        ["no-shrink", 8_000], ["thrash", 8_000],
+      ]);
+    }
+  });
+
+  test("an explicit diagnostic threshold overrides the default without changing when", async () => {
+    const { ctx, events } = setup(16_000);
+    const compact = defineCompaction({
+      name: "custom", when: windowUsed(0.5), trigger: () => 15_000, rewrite: (m) => m,
+    });
+    await compact(await history(3), ctx);
+    expect(violations(events).map((e) => [e.kind, e.trigger])).toEqual([["no-shrink", 15_000]]);
+  });
+
+  test("only overflow recovery in remember bypasses the condition", async () => {
+    const { ctx, events } = setup(262_144);
+    const msgs = [user("small")];
+    const compact = defineCompaction({
+      name: "forced", when: remainingTokensBelow((window) => Math.min(16_384, window / 4)),
+      rewrite: (m) => m,
+    });
+    await compact(msgs, ctx);
+    await compact(msgs, { ...ctx, phase: "view", overflow: true });
+    expect(events).toHaveLength(0);
+    await compact(msgs, { ...ctx, overflow: true });
+    expect(violations(events).map((e) => [e.kind, e.trigger])).toEqual([["no-shrink", 245_760]]);
+  });
+
+  test("the original overWindow predicate alone still checks only for shrinkage", async () => {
+    const { ctx, events } = setup(16_000);
+    const compact = defineCompaction({ name: "old", when: overWindow(0.5), rewrite: (m) => m });
+    await compact(await history(3), ctx);
+    expect(violations(events).map((e) => [e.kind, e.trigger])).toEqual([["no-shrink", null]]);
+  });
+});
 
 describe("contracts: known counterexamples show up as violations", () => {
   test("pi: the newest turn alone is larger than keepRecent, so the compaction cannot shrink", async () => {

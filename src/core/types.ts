@@ -36,8 +36,10 @@ export interface World {
   isOverflow?(reply: AssistantMessage): boolean;
 }
 
+export type Purpose = "main" | "plan" | "summary";
+
 export type Event =
-  | { type: "llm"; req: LLMRequest; res: AssistantMessage; replayed: boolean }
+  | { type: "llm"; purpose: Purpose; req: LLMRequest; res: AssistantMessage; replayed: boolean }
   | { type: "tool"; call: ToolCall; res: ToolResult; replayed: boolean; parent?: string }
   | { type: "script"; call: ToolCall; res: ToolResultMessage; replayed: boolean }
   | { type: "read"; path: string; res: string | undefined; replayed: boolean }
@@ -53,6 +55,7 @@ export type Event =
 
 /** The world as a program sees it: guarded by fuel and record/replay, plus a typed event sink. */
 export interface IO extends World {
+  llm(req: LLMRequest, signal?: AbortSignal, purpose?: Purpose): Promise<AssistantMessage>;
   emit(e: Event): void;
   /** Run a tool implemented by the program (a codemode script) as one recorded step: its nested io calls are recorded
    *  as usual, and its result is recorded too, so a replay returns exactly the result the model saw. */

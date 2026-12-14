@@ -63,9 +63,9 @@ export function guard(world: World, o: { fuel: number; emit?: (e: Event) => void
     ...(world.thinking === undefined ? {} : { thinking: world.thinking }),
     ...(world.isOverflow ? { isOverflow: world.isOverflow.bind(world) } : {}),
     emit,
-    async llm(req, signal) {
+    async llm(req, signal, purpose = "main") {
       const { res, replayed } = await call("llm", req, () => world.llm(req, signal));
-      emit({ type: "llm", req, res, replayed });
+      emit({ type: "llm", purpose, req, res, replayed });
       return res;
     },
     async tool(c, ctx, signal) {

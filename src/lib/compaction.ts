@@ -132,6 +132,11 @@ export const REASONING_HEADROOM = 32_768;
  */
 export interface SummaryCap { maxTokens?: number }
 
+interface SummaryRequest extends SummaryCap {
+  purpose?: "plan" | "summary";
+  system?: string;
+}
+
 /** Request options for a (possibly capped) summary: headroom only when the model reasons on these calls (a reasoning
  *  model and a world thinking level other than "off"), never above the model's own output limit. */
 export function summaryOptions(ctx: Ctx, o: SummaryCap) {
@@ -162,9 +167,13 @@ export function capText(text: string, maxTokens: number): string {
 }
 
 /** Out of band: the conversation is serialized into one prompt for a separate summarizer (no tools). */
-export async function summarize(msgs: Messages, instructions: string, ctx: Ctx, o: SummaryCap = {}): Promise<string> {
+export async function summarize(msgs: Messages, instructions: string, ctx: Ctx, o: SummaryRequest = {}): Promise<string> {
   const prompt = `<conversation>\n${serializeConversation(convertToLlm(msgs))}\n</conversation>\n\n${instructions}`;
-  const reply = await ctx.io.llm({ system: SUMMARIZER, messages: [user(prompt, msgs)], options: { cacheRetention: "none", ...summaryOptions(ctx, o) } }, ctx.signal);
+  const reply = await ctx.io.llm({
+    system: SUMMARIZER,
+    messages: [user(prompt, msgs)],
+    options: { cacheRetention: "none", ...summaryOptions(ctx, o) },
+  }, ctx.signal, o.purpose ?? "summary");
   return summaryText(reply, "summary", o);
 }
 
@@ -178,9 +187,9 @@ export const inContextRequest = (msgs: Messages, prompt: string, ctx: Ctx, syste
  * `summarize` (tool outputs truncated, no tools) when the context has overflowed (`ctx.overflow`, or this request
  * overflows) or when the model answers with tool calls only.
  */
-export async function askInContext(msgs: Messages, prompt: string, ctx: Ctx, o: { system?: string } & SummaryCap = {}): Promise<string> {
+export async function askInContext(msgs: Messages, prompt: string, ctx: Ctx, o: SummaryRequest = {}): Promise<string> {
   if (ctx.overflow) return summarize(msgs, prompt, ctx, o);
-  const reply = await ctx.io.llm(inContextRequest(msgs, prompt, ctx, o.system, o), ctx.signal);
+  const reply = await ctx.io.llm(inContextRequest(msgs, prompt, ctx, o.system, o), ctx.signal, o.purpose ?? "summary");
   if (isContextOverflow(reply, ctx.io)) return summarize(msgs, prompt, ctx, o);
   return summaryText(reply, "summary", o) || summarize(msgs, prompt, ctx, o);
 }
@@ -193,7 +202,7 @@ export const summarizerStream = (ctx: Ctx): StreamFn => async (_model, context, 
     system: first?.role === "system" ? getSystemMessageText(first) : undefined,
     messages: first?.role === "system" ? rest : context.messages,
     options: { cacheRetention: options?.cacheRetention, reasoning: options?.reasoning },
-  }, options?.signal);
+  }, options?.signal, "summary");
   const stream = createAssistantMessageEventStream();
   if (reply.stopReason === "error" || reply.stopReason === "aborted") stream.push({ type: "error", reason: reply.stopReason, error: reply });
   else stream.push({ type: "done", reason: reply.stopReason as "stop", message: reply });

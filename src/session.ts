@@ -73,7 +73,7 @@ export function start(task: string, run: Run, options?: SessionOptions) {
   return {
     task: ctx.task,
     ask(history: Messages, prompt: string): Promise<string> {
-      return askInContext(history, prompt, { ...ctx, phase: "init" });
+      return askInContext(history, prompt, ctx, { purpose: "plan" });
     },
     async view(history: Messages, turn: number, rewrites = options?.view): Promise<Messages> {
       return chain(rewrites, "view")(history, { ...ctx, turn });

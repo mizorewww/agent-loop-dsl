@@ -32,7 +32,7 @@ Our evaluation holds the model, prompt, and tools constant across every run and 
 - **Window pairing**: Pairing `--window 65536` (`64K`, where multi-step tasks regularly cross compaction thresholds) with `--window 1048576` (`1M`, where compaction rarely triggers) isolates degradation and cost savings attributable to compaction.
 - **Metrics (`analysis/summarize.py`)**:
   - **Scored vs infra trials**: A trial is *scored* when the verifier produces a reward, or when the agent itself fails (`NonZeroAgentExitCodeError` after starting, `AgentTimeoutError`, context/output length errors, `context_overflow`, `out_of_fuel`, counted as reward `0` when no reward exists). Trials failing due to Docker setup, verifier timeout or missing reward, agent never starting (no `summary.json` and 0 `llm` events), or model API 5xx/`429`/network outages are classified as *infra* and excluded whenever a scored run exists.
-  - **Cost**: Uses per-call logged cost from `events.jsonl` (or recomputes via `--price-*` / `DSLH_MODEL_PRICE_*` at `deepseek-v4.1-flash` pricing: `$0.30` / 1M uncached input, `$0.006` / 1M cached input, `$1.20` / 1M output), separating main-loop LLM cost from tool-free summary `llm` calls immediately preceding non-`view` `compaction` events.
+  - **Cost**: Uses per-call logged cost from `events.jsonl` (or recomputes via `--price-*` / `DSLH_MODEL_PRICE_*` at `deepseek-v4.1-flash` pricing: `$0.30` / 1M uncached input, `$0.006` / 1M cached input, `$1.20` / 1M output), using `purpose` to distinguish main requests, planning and summaries. Older logs use event order to estimate summary cost.
 
 ## Preliminary Findings from Smoke Runs
 

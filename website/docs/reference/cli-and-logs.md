@@ -89,7 +89,8 @@ dslh --style <pi|codex|claude-code|swe-agent|gemini-cli|plan-execute|swe-agent-b
 `<log>/events.jsonl` 每行都是形如 `{ t: number, event: string, ... }` 的 JSON 对象，`t` 为距离进程启动的毫秒数：
 
 - **`"start"`**：`{ style, tools, bounded, model, window, fuel, thinking, cwd }`
-- **`"llm"`**：`{ model, ms, stop, in, out, cacheRead, cacheWrite, cost, calls, replayed, error? }`（存在 `error` 时最多截取前 300 字符）
+- **`"llm"`**：`{ model, purpose, ms, stop, in, out, cacheRead, cacheWrite, cost, calls, replayed, error? }`（存在 `error` 时最多截取前 300 字符）
+  - `purpose` 区分主循环 `main`、计划与 `session.ask` 请求 `plan`、摘要 `summary`。`replayed` 标明这次调用是否来自回放。
 - **`"tool"`**：`{ name, ms, error, replayed, parent? }`（`codemode` 嵌套调用会附带所属脚本的 `parent` 调用 ID）
 - **`"codemode"`**（对应内存 `Event` 中的 `type: "script"`）：`{ id, error, outputChars, replayed }`
 - **`"read"`**：`{ path, ok, replayed }`

@@ -13,18 +13,19 @@ export const conditions = {
 
 // Run the same scripted turns in each condition. No provider, disk tools or API key.
 if (import.meta.main) {
-  const { fakeIO, isSummaryRequest } = await import("../test/fake");
+  const { fakeIO } = await import("../test/fake");
   const rows = [];
   for (const [condition, program] of Object.entries(conditions)) {
-    const { io, world, compactions } = fakeIO({ turns: 14 });
+    const { io, events, compactions } = fakeIO({ turns: 14 });
     const result = await program("fix the bug", { io, window: 32_768 });
-    const requests = world.requests.filter((r) => !isSummaryRequest(r));
+    const calls = events.filter((event) => event.type === "llm");
+    const requests = calls.filter((call) => call.purpose === "main");
     rows.push({
       condition,
       projections: compactions().filter((e) => e.phase === "view").length,
       compactions: compactions().filter((e) => e.phase === "remember").length,
-      summaryCalls: world.requests.length - requests.length,
-      peakInput: Math.max(...requests.map((r) => messageTokens(r.messages))),
+      summaryCalls: calls.filter((call) => call.purpose === "summary").length,
+      peakInput: Math.max(...requests.map(({ req }) => messageTokens(req.messages))),
       finalHistory: messageTokens(result.messages),
     });
   }

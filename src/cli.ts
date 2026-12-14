@@ -83,7 +83,7 @@ function onEvent(e: Event) {
   if (e.type === "llm") {
     const u = e.res.usage, r = e.res;
     log("llm", {
-      model: r.model, ms: r.durationMs, stop: r.stopReason, in: u.input, out: u.output, cacheRead: u.cacheRead,
+      model: r.model, purpose: e.purpose, ms: r.durationMs, stop: r.stopReason, in: u.input, out: u.output, cacheRead: u.cacheRead,
       cacheWrite: u.cacheWrite, cost: u.cost.total, calls: toolCalls(r).length, replayed: e.replayed,
       ...(r.errorMessage ? { error: r.errorMessage.slice(0, 300) } : {}),
     }, `in=${u.input} out=${u.output} calls=${toolCalls(r).length} ${r.durationMs ?? "?"}ms${e.replayed ? " (replayed)" : ""}`);

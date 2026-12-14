@@ -112,6 +112,8 @@ uv run --no-project analysis/summarize.py jobs/exp-w64k --out /tmp/exp-summary
 
 脚本会在输出目录写出 `per_style.md`、`per_style.csv`、`trials.csv`、`matrix.csv` 与 `tasks.md`。在作业运行途中，也可以加 `--progress --expected <总试验数>` 快速查看当前完成进度与累计模型花费。
 
+`trials.csv` 和 `per_style.csv` 分列规划费用 `plan_cost`、摘要费用 `comp_cost` 和排除回放的在线请求费用 `live_cost`。总成本包含整条轨迹。`--progress` 的 `spent` 统计所有尝试的在线请求，包括基础设施故障。旧日志没有请求用途，摘要费用按事件顺序估算，无法单独还原规划费用。
+
 ## 容器运行注意事项
 
 - Harbor 适配器 `harbor/dslh_agent.py` 在容器内通过 `--style` 运行打包进 `dist/dslh-linux-*` 的内置 style（如需在 Harbor 中评测自定义 `Program`，需先在 `src/styles/` 注册并重新执行 `bun run build:linux`）。

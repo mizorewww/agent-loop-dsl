@@ -34,13 +34,13 @@ async function draftAndVerify(older: Messages, ctx: Ctx, maxTokens?: number) {
 
   const instruction = `${prompt}\n\nFirst, reason in your scratchpad. Then, generate the updated <state_snapshot>.`;
   const request = inContextRequest(older, instruction, ctx, SYSTEM, cap);
-  const first = await ctx.io.llm(request, ctx.signal);
+  const first = await ctx.io.llm(request, ctx.signal, "summary");
   if (isContextOverflow(first, ctx.io)) return outOfBand();
   const draft = summaryText(first, "snapshot", cap);
 
   // Continue the same conversation with the draft as the assistant's reply.
   const review = inContextRequest([...request.messages, first], VERIFY, ctx, SYSTEM, cap);
-  const second = await ctx.io.llm(review, ctx.signal);
+  const second = await ctx.io.llm(review, ctx.signal, "summary");
   if (isContextOverflow(second, ctx.io)) return draft;
   return summaryText(second, "snapshot", cap) || draft;
 }

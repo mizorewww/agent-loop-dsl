@@ -1,15 +1,16 @@
 import { expect, test } from "bun:test";
 import { conditions } from "../examples/context-study";
 import { hybrid } from "../examples/hybrid";
-import { maskOldResults, start, textOf, user, type Program } from "../src/dsl";
+import { maskOldResults, start, styles, textOf, user, type Program } from "../src/dsl";
 import { fakeIO, history, isSummaryRequest, plain } from "./fake";
 
 test("the four conditions separate what the model sees from what the agent keeps", async () => {
   async function measure(program: Program) {
-    const { io, world, compactions } = fakeIO({ turns: 14 });
+    const { io, events, world, compactions } = fakeIO({ turns: 14 });
     const result = await program("fix the bug", { io, window: 32_768 });
     const projections = compactions().filter((e) => e.phase === "view");
-    const summaries = world.requests.filter(isSummaryRequest);
+    const summaries = events.filter((event) => event.type === "llm" && event.purpose === "summary");
+    expect(summaries).toHaveLength(world.requests.filter(isSummaryRequest).length);
     return { history: plain(result.messages), projected: projections.length > 0, summarized: summaries.length > 0 };
   }
   const baseline = await measure(conditions.baseline);
@@ -43,4 +44,11 @@ test("hybrid skips the summary when masking is enough and pays for one otherwise
   expect(compressed[0]).toBe(full[0]);
   expect(textOf(compressed[1]!)).toContain("SUMMARY");
   expect(compressed.at(-1)).toBe(long.at(-1));
+});
+
+test("plan-execute pays for one plan before the main conversation", async () => {
+  const { io, events } = fakeIO({ turns: 2 });
+  await styles["plan-execute"]!("fix the bug", { io });
+  const calls = events.filter((event) => event.type === "llm");
+  expect(calls.map((call) => call.purpose)).toEqual(["plan", "main", "main", "main"]);
 });

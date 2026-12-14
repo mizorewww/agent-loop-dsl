@@ -83,44 +83,47 @@ def prices(a) -> dict | None:
     return {k: float(v or 0) for k, v in got.items()}
 
 
-def event_stats(ev: list[dict]) -> dict:
-    """Token/cost totals from events.jsonl. A compaction's LLM calls are the summary-shaped llm events
-    (no tool calls, not an error) since the turn's last tool/agent event, right before a remember
-    compaction event: summaries run after the turn's tools; file re-reads (claude-code) and retries in
-    between do not break the run; view projections and overflowed agent calls take no LLM cost."""
-    s = dict(input=0, cacheRead=0, output=0, llm=0, comp_llm=0, comp_cost=0.0, cost=0.0, peak=0,
-             compactions=0, compactions_failed=0, projections=0, main_llm=0, retries=0)
-    pending: list[dict] = []
-    for e in ev:
-        kind = e.get("event")
-        if kind == "llm":
-            i, c, o = e.get("in") or 0, e.get("cacheRead") or 0, e.get("out") or 0
-            s["input"] += i; s["cacheRead"] += c; s["output"] += o; s["llm"] += 1; s["cost"] += cost(e)
-            s["peak"] = max(s["peak"], i + c + (e.get("cacheWrite") or 0))
-            if (e.get("calls") or 0) == 0 and e.get("stop") != "error":
-                pending.append(e)
-            else:
-                pending = []  # an agent turn (tool calls) or an overflowed call: not a summary
-        elif kind == "compaction":
-            if e.get("phase") != "view":
-                for p in pending:
-                    s["comp_llm"] += 1
-                    s["comp_cost"] += cost(p)
+def legacy_summaries(events: list[dict]):
+    """Older logs put tool-free summary requests just before the history rewrite."""
+    pending = []
+    for event in events:
+        kind = event.get("event")
+        if kind == "llm" and not event.get("calls") and event.get("stop") != "error":
+            pending.append(event)
+        elif kind not in ("read", "retry", "compaction-violation", "bounded-fallback"):
+            if kind == "compaction" and event.get("phase") != "view":
+                yield from pending
             pending = []
-            if e.get("phase") == "view":
-                s["projections"] += 1
-            elif e.get("error"):
-                s["compactions_failed"] += 1
-            else:
-                s["compactions"] += 1
-        elif kind == "retry":
-            s["retries"] += 1
-        elif kind in ("read", "compaction-violation", "bounded-fallback"):
-            pass  # claude-code re-reads files between its summary and its compaction event
-        else:
-            pending = []
-    s["main_llm"] = s["llm"] - s["comp_llm"]
-    return s
+
+
+def event_stats(events: list[dict]) -> dict:
+    calls = [e for e in events if e.get("event") == "llm"]
+    summaries = [e for e in calls if e.get("purpose") == "summary"]
+    plans = [e for e in calls if e.get("purpose") == "plan"]
+    if calls and "purpose" not in calls[0]:
+        summaries = list(legacy_summaries(events))
+
+    rewrites = [e for e in events if e.get("event") == "compaction"]
+    history = [e for e in rewrites if e.get("phase") != "view"]
+
+    return dict(
+        llm=len(calls),
+        main_llm=len(calls) - len(summaries) - len(plans),
+        comp_llm=len(summaries),
+        plan_llm=len(plans),
+        input=sum(e.get("in") or 0 for e in calls),
+        cacheRead=sum(e.get("cacheRead") or 0 for e in calls),
+        output=sum(e.get("out") or 0 for e in calls),
+        peak=max((sum(e.get(k) or 0 for k in ("in", "cacheRead", "cacheWrite")) for e in calls), default=0),
+        cost=sum(map(cost, calls)),
+        live_cost=sum(cost(e) for e in calls if not e.get("replayed")),
+        comp_cost=sum(map(cost, summaries)),
+        plan_cost=sum(map(cost, plans)),
+        projections=len(rewrites) - len(history),
+        compactions=sum(not e.get("error") for e in history),
+        compactions_failed=sum(bool(e.get("error")) for e in history),
+        retries=sum(e.get("event") == "retry" for e in events),
+    )
 
 
 def load_trial(d: Path) -> dict | None:
@@ -182,8 +185,10 @@ def load_trial(d: Path) -> dict | None:
         "dslh_error": dslh_err[:200], "turns": (summary or {}).get("turns") or es["main_llm"],
         "llm_calls": es["llm"], "compactions": es["compactions"],
         "compactions_failed": es["compactions_failed"], "projections": es["projections"],
-        "comp_llm_calls": es["comp_llm"], "input": es["input"], "cacheRead": es["cacheRead"],
-        "output": es["output"], "cost": es["cost"], "comp_cost": es["comp_cost"],
+        "comp_llm_calls": es["comp_llm"], "plan_llm_calls": es["plan_llm"],
+        "input": es["input"], "cacheRead": es["cacheRead"],
+        "output": es["output"], "cost": es["cost"], "live_cost": es["live_cost"],
+        "comp_cost": es["comp_cost"], "plan_cost": es["plan_cost"],
         "peak_context": es["peak"], "retries": es["retries"],
         **context_cols(summary),
         **codemode_cols(summary),
@@ -282,7 +287,11 @@ def per_style(sel: list[dict]) -> list[dict]:
             "n_infra": sum(1 for r in rs if not r["scored"]), "passes": passes,
             "pass_rate": (st.fmean(per_task) if per_task else float("nan")), "ci_lo": lo, "ci_hi": hi,
             "mean_reward": mean([r["reward"] for r in sc]),
-            "cost_total": total_cost, "cost_mean": mean([r["cost"] for r in sc]),
+            "cost_total": total_cost,
+            "live_cost": sum(r["live_cost"] for r in sc),
+            "comp_cost": sum(r["comp_cost"] for r in sc),
+            "plan_cost": sum(r["plan_cost"] for r in sc),
+            "cost_mean": mean([r["cost"] for r in sc]),
             "cost_median": med([r["cost"] for r in sc]),
             "cost_per_pass": total_cost / passes if passes else float("nan"),
             "cache_hit": cr / (inp + cr) if inp + cr else float("nan"),
@@ -368,7 +377,7 @@ def main():
     rows = collect([j for j in a.jobs if j.is_dir()])
     sel = select(rows, a.attempts)
     sc = [r for r in sel if r["scored"]]
-    spent = sum(r["cost"] for r in rows)  # every trial that ran costs money, infra or not
+    spent = sum(r["live_cost"] for r in rows)  # include retries and infra, exclude replay
     print(f"trials on disk {len(rows)}, slots {len(sel)}, scored {len(sc)}, infra {len(sel) - len(sc)}, "
           f"passes {sum(1 for r in sc if r['reward'] >= 1.0)}, spent ${spent:.2f}", end="")
     if a.expected and sel:

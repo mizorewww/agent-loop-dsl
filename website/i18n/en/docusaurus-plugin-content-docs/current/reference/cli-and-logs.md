@@ -88,7 +88,8 @@ When reading logs or writing a custom `Program`, keep these five concepts separa
 Every line in `<log>/events.jsonl` has `{ t: number, event: string, ... }`, where `t` is milliseconds since `dslh` started:
 
 - **`"start"`**: `{ style, tools, bounded, model, window, fuel, thinking, cwd }`
-- **`"llm"`**: `{ model, ms, stop, in, out, cacheRead, cacheWrite, cost, calls, replayed, error? }` (`error` truncated to 300 chars if present)
+- **`"llm"`**: `{ model, purpose, ms, stop, in, out, cacheRead, cacheWrite, cost, calls, replayed, error? }` (`error` truncated to 300 chars if present)
+  - `purpose` identifies main calls (`main`), plans and `session.ask` calls (`plan`), and summaries (`summary`). `replayed` identifies calls served from the recording.
 - **`"tool"`**: `{ name, ms, error, replayed, parent? }` (`parent` is the `codemode` `toolCall.id` for nested script calls)
 - **`"codemode"`** (emitted from in-memory `Event` `type: "script"`): `{ id, error, outputChars, replayed }`
 - **`"read"`**: `{ path, ok, replayed }`

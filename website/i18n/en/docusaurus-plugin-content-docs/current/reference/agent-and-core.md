@@ -59,8 +59,10 @@ function start(
 - **Events**: `io` and session calls produce the typed `Event` union below (see [CLI, Events, and Logs](./cli-and-logs) for `events.jsonl` and `summary.json` details):
 
 ```ts
+type Purpose = "main" | "plan" | "summary";
+
 type Event =
-  | { type: "llm"; req: LLMRequest; res: AssistantMessage; replayed: boolean }
+  | { type: "llm"; purpose: Purpose; req: LLMRequest; res: AssistantMessage; replayed: boolean }
   | { type: "tool"; call: ToolCall; res: ToolResult; replayed: boolean; parent?: string }
   | { type: "script"; call: ToolCall; res: ToolResultMessage; replayed: boolean }
   | { type: "read"; path: string; res: string | undefined; replayed: boolean }
@@ -230,6 +232,7 @@ interface World {
 }
 
 interface IO extends World {
+  llm(req: LLMRequest, signal?: AbortSignal, purpose?: Purpose): Promise<AssistantMessage>;
   emit(e: Event): void;
   script(call: ToolCall, run: () => Promise<ToolResultMessage>): Promise<ToolResultMessage>;
 }

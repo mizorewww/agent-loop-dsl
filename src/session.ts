@@ -10,7 +10,15 @@ import { direct } from "./steps/tools/direct";
 export const CODING_AGENT = `You are an autonomous coding agent working in a terminal. Use the tools (bash, read, edit, write) to inspect the repository, make changes, and verify them by running code or tests. Work until the task is fully done, then reply with a short summary and no tool calls. Never ask the user questions.`;
 
 export type OneOrMany<T> = T | T[];
-export interface SessionOptions { system?: string; tools?: Toolset; window?: number }
+export interface SessionOptions {
+  system?: string;
+  tools?: Toolset;
+  window?: number;
+  /** Default projection used by view(). */
+  view?: OneOrMany<Rewrite>;
+  /** Default history policy shared by remember() and recover(). */
+  remember?: OneOrMany<Rewrite>;
+}
 
 /** Run rewrites left to right, each seeing the previous one's output, all tagged with their phase. */
 export const chain = (rewrites: OneOrMany<Rewrite> | undefined, phase: Phase): Rewrite => async (msgs, ctx) => {
@@ -65,7 +73,7 @@ export function start(task: string, run: Run, options?: SessionOptions) {
     ask(history: Messages, prompt: string): Promise<string> {
       return askInContext(history, prompt, { ...ctx, phase: "init" });
     },
-    async view(history: Messages, turn: number, rewrites?: OneOrMany<Rewrite>): Promise<Messages> {
+    async view(history: Messages, turn: number, rewrites = options?.view): Promise<Messages> {
       return chain(rewrites, "view")(history, { ...ctx, turn });
     },
     /** Ask the model without committing a turn. You can sample multiple replies before choosing one. */
@@ -82,10 +90,10 @@ export function start(task: string, run: Run, options?: SessionOptions) {
       run.io.emit({ type: "turn", turn, reply, results });
       return results;
     },
-    async remember(history: Messages, turn: number, rewrites?: OneOrMany<Rewrite>): Promise<Messages> {
+    async remember(history: Messages, turn: number, rewrites = options?.remember): Promise<Messages> {
       return historyPolicy(rewrites)(history, { ...ctx, turn, phase: "remember" });
     },
-    recover(history: Messages, turn: number, rewrites?: OneOrMany<Rewrite>): Promise<Messages | undefined> {
+    recover(history: Messages, turn: number, rewrites = options?.remember): Promise<Messages | undefined> {
       const compact = historyPolicy(rewrites);
       return overflow.tryCompact(history, () => compact(history, { ...ctx, turn, phase: "remember", overflow: true }));
     },

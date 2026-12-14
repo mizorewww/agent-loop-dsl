@@ -47,3 +47,32 @@ test("sessions stay isolated on shared IO and ask takes no actions", async () =>
   expect(fuel2).toBe(fuel1 - 1);
   expect(io.fuelLeft()).toBe(fuel2 - 1);
 });
+
+test("bind a projection and a history policy once, keeping the CLI wrapper across recovery", async () => {
+  const { io } = fakeIO();
+  const phases: string[] = [];
+  let wraps = 0;
+  const session = start("task", {
+    io,
+    remember: (rewrite) => {
+      wraps++;
+      return rewrite;
+    },
+  }, {
+    view: (history) => history.slice(0, 1),
+    remember: [(history, ctx) => {
+      phases.push(`${ctx.phase} ${ctx.turn} ${ctx.overflow ? "retry" : "normal"}`);
+      return history.slice(0, 1);
+    }],
+  });
+  const history = [session.task, session.task];
+  expect(await session.view(history, 1)).toEqual([session.task]);
+  expect(await session.view(history, 1, [])).toBe(history);
+  expect(await session.remember(history, 1)).toEqual([session.task]);
+  expect(await session.recover(history, 2)).toEqual([session.task]);
+  expect(wraps).toBe(1);
+  expect(phases).toEqual(["remember 1 normal", "remember 2 retry"]);
+  expect(await session.remember(history, 3, [])).toBe(history);
+  expect(await session.recover(history, 4, [])).toBeUndefined();
+  expect(await session.remember(history, 5)).toEqual([session.task]);
+});

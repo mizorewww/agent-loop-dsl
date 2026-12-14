@@ -1,8 +1,7 @@
 import { piCompact, start, toolCalls, user, type Result, type Run } from "../src/dsl";
 
 export default async function react(task: string, run: Run, inbox: string[] = []): Promise<Result> {
-  const session = start(task, run);
-  const compact = piCompact();
+  const session = start(task, run, { remember: piCompact() });
   const { signal } = run;
   let history = [session.task];
 
@@ -14,7 +13,7 @@ export default async function react(task: string, run: Run, inbox: string[] = []
     const reply = await session.query(history);
     signal?.throwIfAborted();
     if (session.isOverflow(reply)) {
-      const smaller = await session.recover(history, turn, compact);
+      const smaller = await session.recover(history, turn);
       signal?.throwIfAborted();
       if (!smaller) return { messages: history, turns: turn, reason: "context_overflow" };
       history = smaller;
@@ -29,6 +28,6 @@ export default async function react(task: string, run: Run, inbox: string[] = []
       return { messages: history, turns: turn, reason: "completed" };
     }
 
-    history = await session.remember(history, turn, compact);
+    history = await session.remember(history, turn);
   }
 }

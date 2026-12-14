@@ -44,7 +44,7 @@ bun src/cli.ts --program my-loop.ts --model glm-5.3-flash --instruction task.md 
 
 只有当模型服务报告输入超过上下文窗口时，才进入 `recover` 尝试缩小 `history` 后重试；缩不小就以 `"context_overflow"` 结束。若不需要自定义分支，也可以选用快捷写法 `agent(spec)`。
 
-[研究哲学](./research-philosophy)从一条测试日志出发，追踪临时遮盖如何影响下一次摘要的时机。
+读[研究哲学](./research-philosophy)，看看如何用一行代码表达一次实验改动。
 
 [用四组离线对照读懂循环](./guides/context-study)，观察同一条工具输出如何影响模型输入和历史记录。
 

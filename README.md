@@ -2,7 +2,7 @@
 
 Write a coding agent as a TypeScript loop. The loop shows what the model sees, which tools run, what stays in history, and when to stop. `dslh` runs your loop or one of 11 built-in styles and logs the calls and compactions.
 
-**Write agent algorithms as executable pseudocode.** Follow one line of a test log from model input to retained history, then test a prediction about when it disappears. Read our research philosophy in [English](website/i18n/en/docusaurus-plugin-content-docs/current/research-philosophy.md) or [中文](website/docs/research-philosophy.md).
+**Write agent algorithms as executable pseudocode.** Move one model call to change when the agent plans. Change one return value to decide what it remembers. Read our research philosophy in [English](website/i18n/en/docusaurus-plugin-content-docs/current/research-philosophy.md) or [中文](website/docs/research-philosophy.md).
 
 Start with [the plain loop](src/styles/none.ts). Nine built-in comparisons share [one explicit loop](src/styles/standard.ts), so you can compare [masking old outputs](src/styles/swe-agent.ts) and [summarizing history](src/styles/pi.ts) side by side. The control flow takes inspiration from [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent). [Pi](https://github.com/earendil-works/pi) provides model and tool support.
 

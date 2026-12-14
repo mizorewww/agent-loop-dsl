@@ -6,6 +6,7 @@ export * from "./loop";
 export * from "./agent";
 export * from "./lib/msg";
 export * from "./lib/compaction";
+export * from "./compaction";
 export * from "./steps/init/plan";
 export * from "./steps/view/show-plan";
 export * from "./steps/think/llm";

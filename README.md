@@ -76,12 +76,21 @@ history = await session.remember(history, turn, compact);
 
 In the overflow branch, pass the same policy to `session.recover(history, turn, compact)`. To see both techniques in one program, read [plan-execute](src/styles/plan-execute.ts). It also calls `session.ask` once before the loop to get a plan.
 
-The same `Rewrite` can go in either place. To create one, call `defineCompaction({ name, when, rewrite })`. The steps are written with a small vocabulary from `src/lib/compaction.ts`:
+### Write a compaction policy
 
-- `tokens` and `overWindow`
-- `splitByTokens` and `keepLastTokens`
-- `summarize` (out of band) and `askInContext` (in context, with tools declared but `toolChoice: "none"`)
-- `mask` and `extractXmlTag` (plus `handoffMessage` from `src/lib/msg.ts`)
+Use a named function for the algorithm. In the [rolling summary example](examples/rolling-summary.ts), `summarizeOlder` keeps the original task and roughly 16,000 tokens of recent work. It replaces the intervening messages with a summary.
+
+```ts
+const rollingSummary = defineCompaction({
+  name: "rolling-summary",
+  when: windowUsed(0.8),
+  rewrite: summarizeOlder,
+});
+```
+
+`windowUsed(0.8)` fires strictly above 80% of the window. To reserve room for output, use `remainingTokensBelow(16_384)`. Both conditions supply the token threshold for the thrash check. A plain function like `when: (history) => history.length > 30` works for other rules.
+
+Use the same policy with `session.remember` and `session.recover`. Recovery bypasses the condition on overflow. For a temporary projection, pass the policy to `session.view`. See [Write a custom compaction](website/i18n/en/docusaurus-plugin-content-docs/current/guides/write-compaction.md) for the full loop integration and summary options.
 
 ### Compaction contracts
 

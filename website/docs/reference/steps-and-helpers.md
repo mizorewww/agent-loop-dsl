@@ -132,9 +132,14 @@ function bounded(
 ```ts
 const THRASH_MARGIN = 0.05;
 
+interface CompactionCondition {
+  (history: Messages, ctx: Ctx): boolean;
+  trigger?: (ctx: Ctx) => number;
+}
+
 interface CompactionSpec {
   name: string;
-  when: (msgs: Messages, ctx: Ctx) => boolean;
+  when: CompactionCondition;
   rewrite: Rewrite;
   trigger?: (ctx: Ctx) => number;
   margin?: number; // 默认值：THRASH_MARGIN (0.05)
@@ -143,13 +148,17 @@ interface CompactionSpec {
 function defineCompaction(c: CompactionSpec): Rewrite
 ```
 
+普通函数可以直接用作 `when`。如果条件自带 token 阈值，`defineCompaction` 会用它检查 `thrash`。显式传入的 `spec.trigger` 优先，只影响诊断。
+
 ### Token 度量与触发辅助函数
 
 - **`tokens(msgs: Messages): number`**：调用 `pi-ai` 的 `estimateContextTokens` 估算当前上下文 token 数；若存在有效的助手回复用量，则自动锚定在该次服务端真实用量上。
 - **`messageTokens(msgs: Messages): number`**：纯消息列表的无锚定 token 估算（`pi-ai` 的 `estimateMessageTokens`，约每 token 3.5 字符）。
 - **`overhead(msgs: Messages): number`**：`Math.max(0, tokens(msgs) - messageTokens(msgs))`，反映服务端用量锚点中除消息正文外的附加开销（system prompt、工具 schema 及分词器差异；未锚定时为 `0`）。
 - **`estimate(msgs: Messages): number`**：采用 `pi-coding-agent` 的 `estimateTokens`（约每 token 4 字符）逐条累加，与 `findCutPoint`、`splitByTokens`、`keepLastTokens` 标尺一致。
-- **`overWindow(fraction: number): (msgs: Messages, ctx: Ctx) => boolean`**：判断 `tokens(msgs) > fraction * ctx.window`。
+- **`windowUsed(fraction)`** 在 `tokens(history) > fraction * ctx.window` 时触发，并提供对应的 token 阈值。
+- **`remainingTokensBelow(reserve)`** 在剩余 token 数严格小于预留量时触发。可传入固定值或根据窗口大小计算预留量的函数，例如 `remainingTokensBelow(w => Math.min(16_384, w / 4))`。
+- **`overWindow(fraction: number): (msgs: Messages, ctx: Ctx) => boolean`**：判断 `tokens(msgs) > fraction * ctx.window`。此旧接口单独使用时只检查 `no-shrink`。
 - **`pastWindow(fraction: number)`**：返回 `{ when: overWindow(fraction), trigger: (ctx) => fraction * ctx.window }`。
 
 ### 切分与遮盖辅助函数

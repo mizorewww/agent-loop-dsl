@@ -36,7 +36,7 @@ description: 十一种内置编程 agent style 的对比总表、配方差异与
 ## `pi`
 
 - **显式配方**：`const compact = piCompact()`，传入 `session.remember` 与 `session.recover`（快捷写法 `agent({ remember: compact })`）。
-- **行为与参数**：`piCompact({ reserve?, keepRecent? })`。复用 `@earendil-works/pi-coding-agent` 的 `shouldCompact` / `findCutPoint` / `compact()`（经 `summarizerStream(ctx)`）：超过 `window - reserve`（`reserve` 默认 `min(16_384, window / 4)`）时保留最新约 `keepRecent`（默认 `min(20_000, (window - reserve) / 2)`）token，将更早历史增量合并进 `compactionSummary`，单轮跨切分点时单独摘要前缀，并累计 `<read-files>` 与 `<modified-files>`。
+- **行为与参数**：`piCompact({ reserve?, keepRecent? })`。用 `remainingTokensBelow` 表达 Pi 的预留规则，切分与摘要使用 Pi 的 `findCutPoint` 和 `compact()`。超过 `window - reserve`（`reserve` 默认 `min(16_384, window / 4)`）时保留最新约 `keepRecent`（默认 `min(20_000, (window - reserve) / 2)`）token，将更早历史增量合并进 `compactionSummary`，单轮跨切分点时单独摘要前缀，并累计 `<read-files>` 与 `<modified-files>`。
 
 ## `codex`
 

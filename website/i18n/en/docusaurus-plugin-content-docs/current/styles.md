@@ -36,7 +36,7 @@ See [Choose and Combine Styles](./guides/choose-and-combine-styles) for a comple
 ## `pi`
 
 - **Recipe**: `const compact = piCompact()`, passed to `session.remember` and `session.recover` (shortcut `agent({ remember: compact })`).
-- **Options & behavior**: `piCompact({ reserve?, keepRecent? })`. Uses `@earendil-works/pi-coding-agent`'s `shouldCompact`, `findCutPoint`, and `compact()` via `summarizerStream(ctx)`: fires past `window - reserve` (`reserve` defaults to `min(16_384, window / 4)`), keeps `~keepRecent` newest tokens (`min(20_000, (window - reserve) / 2)`), incrementally updates `compactionSummary`, summarizes split-turn prefixes separately, and tracks `<read-files>` and `<modified-files>`.
+- **Options & behavior**: `piCompact({ reserve?, keepRecent? })`. Uses `remainingTokensBelow` for Pi’s reserve rule and Pi’s `findCutPoint` and `compact()` for splitting and summarization. It fires past `window - reserve` (`reserve` defaults to `min(16_384, window / 4)`), keeps `~keepRecent` newest tokens (`min(20_000, (window - reserve) / 2)`), incrementally updates `compactionSummary`, summarizes split-turn prefixes separately, and tracks `<read-files>` and `<modified-files>`.
 
 ## `codex`
 

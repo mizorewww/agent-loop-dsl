@@ -44,4 +44,6 @@ On a normal turn, `query` gets a reply, `execute` runs its tool calls, and `hist
 
 If the provider reports that the input exceeded the context window, `recover` tries to shrink `history` and retry, or stops with `"context_overflow"`. When you do not need custom branches, `agent(spec)` is an optional shortcut for the default loop.
 
+[Run four offline comparisons](./guides/context-study) to trace a single tool result through model input and retained history.
+
 Next: run a task in [Quickstart](./quickstart), edit control flow or history in [Change the Loop](./changing-the-loop), compare the 11 [Built-in Styles](./styles), or read the [API Reference](./reference/agent-and-core).

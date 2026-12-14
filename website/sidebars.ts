@@ -13,6 +13,7 @@ const sidebars: SidebarsConfig = {
       label: '使用指南',
       collapsed: false,
       items: [
+        'guides/context-study',
         'guides/choose-and-combine-styles',
         'guides/write-compaction',
         'changing-the-loop',

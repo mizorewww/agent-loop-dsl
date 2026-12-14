@@ -2,7 +2,15 @@
 
 Write a coding agent as a TypeScript loop. The loop shows what the model sees, which tools run, what stays in history, and when to stop. `dslh` runs your loop or one of 11 built-in styles and logs the calls and compactions.
 
-Start with [the plain loop](src/styles/none.ts), then compare [masking old outputs](src/styles/swe-agent.ts) and [summarizing history](src/styles/pi.ts). The explicit control flow takes inspiration from [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent). [Pi](https://github.com/earendil-works/pi) provides model and tool support.
+Start with [the plain loop](src/styles/none.ts). Nine built-in comparisons share [one explicit loop](src/styles/standard.ts), so you can compare [masking old outputs](src/styles/swe-agent.ts) and [summarizing history](src/styles/pi.ts) side by side. The control flow takes inspiration from [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent). [Pi](https://github.com/earendil-works/pi) provides model and tool support.
+
+## Run a context experiment offline
+
+```sh
+bun examples/context-study.ts
+```
+
+[Four conditions](examples/context-study.ts) replay the same scripted task with masking, rolling summaries, both, or neither. Compare the peak input to the final history size. These are message estimates from a fake model. See [the experiment guide](website/i18n/en/docusaurus-plugin-content-docs/current/guides/context-study.md) for what they tell you and how to measure cost and pass rate on real tasks.
 
 ## Read one loop
 
@@ -58,39 +66,46 @@ bun examples/steering-demo.ts --abort  # cancel before either read starts
 type Rewrite = (msgs: Messages, ctx: Ctx) => Messages | Promise<Messages>;
 ```
 
-**Change just this request.** In [swe-agent](src/styles/swe-agent.ts), `maskObservations` replaces older tool results with short placeholders. Use the same `context` for the model and tools, then append to the original `history`.
+Bind the policies once when you start a run. Their positions in the loop make the data flow explicit.
 
 ```ts
-const context = await session.view(history, turn, mask);
-const reply = await session.query(context);
-// Handle overflow as above.
-const results = await session.execute(reply, context, turn);
-history = [...history, reply, ...results];
-```
-
-**Change future requests too.** In [pi](src/styles/pi.ts), the loop gets a `compact` policy from `piCompact()`. After a turn that requests tools, the loop replaces its history.
-
-```ts
-history = await session.remember(history, turn, compact);
-```
-
-In the overflow branch, pass the same policy to `session.recover(history, turn, compact)`. To see both techniques in one program, read [plan-execute](src/styles/plan-execute.ts). It also calls `session.ask` once before the loop to get a plan.
-
-### Write a compaction policy
-
-Use a named function for the algorithm. In the [rolling summary example](examples/rolling-summary.ts), `summarizeOlder` keeps the original task and roughly 16,000 tokens of recent work. It replaces the intervening messages with a summary.
-
-```ts
-const rollingSummary = defineCompaction({
-  name: "rolling-summary",
-  when: windowUsed(0.8),
-  rewrite: summarizeOlder,
+const session = start(task, run, {
+  view: maskObservations({ keepLast: 5 }),
+  remember: piCompact(),
 });
 ```
 
-`windowUsed(0.8)` fires strictly above 80% of the window. To reserve room for output, use `remainingTokensBelow(16_384)`. Both conditions supply the token threshold for the thrash check. A plain function like `when: (history) => history.length > 30` works for other rules.
+- Before querying, use `const context = await session.view(history, turn)`. Pass this context to both `query` and `execute`. Append replies and results to `history`.
+- After a nonterminal turn, use `history = await session.remember(history, turn)`. Overflow recovery uses the same policy with `session.recover(history, turn)`.
+- A third argument to these three methods overrides the policy for one call. See [plan-execute](src/styles/plan-execute.ts) for a view built after a planning call.
 
-Use the same policy with `session.remember` and `session.recover`. Recovery bypasses the condition on overflow. For a temporary projection, pass the policy to `session.view`. See [Write a custom compaction](website/i18n/en/docusaurus-plugin-content-docs/current/guides/write-compaction.md) for the full loop integration and summary options.
+### Write a compaction policy
+
+The [rolling summary example](examples/rolling-summary.ts) keeps the task and recent turns. Its bound `summarize` operation returns a message. The return statement shows exactly what survives.
+
+```ts
+import { agent, compaction, splitByTokens, windowUsed } from "./src/dsl";
+
+const PROMPT = "Update the previous summary. Keep user constraints, decisions, changed files, failing tests and next steps.";
+
+export const rollingSummary = compaction({
+  name: "rolling-summary",
+  when: windowUsed(0.8),
+
+  async rewrite(history, { summarize }) {
+    const [task, ...work] = history;
+    const [older, recent] = splitByTokens(work, 16_000);
+    if (!task || !older.length) return history;
+
+    const summary = await summarize([task, ...older], { prompt: PROMPT, maxTokens: 2_000 });
+    return [task, summary, ...recent];
+  },
+});
+
+export default agent({ remember: rollingSummary });
+```
+
+[Mask before paying for a summary](examples/hybrid.ts) shows how to branch on the size of the rewritten input. For custom prompts, raw model responses and file reads, see [Write a custom compaction](website/i18n/en/docusaurus-plugin-content-docs/current/guides/write-compaction.md). The low-level `defineCompaction` helper still accepts a `Rewrite` with the full `Ctx`.
 
 ### Compaction contracts
 
@@ -174,6 +189,7 @@ Differences from pi's codemode tool:
 ```
 src/dsl.ts      public DSL entrypoint (start, toolCalls, agent, rewrites, toolsets, types)
 src/core/       types (IO, Ctx, Rewrite, Program, Event) and run guard (fuel, record/replay, events, tally)
+src/compaction.ts  message operations bound to one rewrite
 src/session.ts  per-run model, tool, and history operations used by explicit loops
 src/loop.ts     default loop used by agent(spec)
 src/agent.ts    optional agent(spec) shortcut: defaults, arrays, closures
